@@ -2,7 +2,7 @@
 
 Source of truth for current progress and authorization. Requirements live in the other `docs/` files; operating rules live in [AGENTS.md](../AGENTS.md).
 
-**Last updated:** 2026-12-16, against Step 9 (based on `ccdf814`).
+**Last updated:** 2026-12-17, against Step 9A (based on `03cecc1`).
 
 ## Project state
 
@@ -48,6 +48,7 @@ See [AGENTS.md](../AGENTS.md). Default roles: Claude Code implements, Codex revi
 - **Step 9 (automated validation):** implemented, validated as above and **accepted by the owner** on 2026-12-16, including both review corrections. One independent Codex review (static) was run on 2026-12-16; the owner accepted both findings:
   1. *P1, local Claude permission settings not excluded by a repository rule* (only a global Git ignore rule covered it). Remediated in `.gitignore`; verified that the repository rule matches and the file is neither tracked nor staged.
   2. *P2, hardware mode did not detect a required GPU test losing its `gpu` marker.* Reproduced with stub tests (exit 0), then remediated with an independent `-m gpu` collection check before the integration run. All 24 simulated checks pass, including each required marker removed, all removed, and uninterpretable collection output. No real hardware run. No second review.
+- **Step 9A (project README):** completed on 2026-12-17. Documentation only: no application changes, test runs, hardware runs or model downloads.
 - **For the Step 11 configuration audit (security):** review the broad permission entries in the local `.claude/settings.local.json`, flagged by the Codex review. Not modified in Step 9.
 - **Requires separate owner approval:** reproduction and remediation of the M2.2 findings; implementation of M2.3 and anything later.
 - No automatic commits, pushes, delegation or review loops.
