@@ -47,6 +47,7 @@ Roles may be reversed with owner authorization.
 - No autonomous delegation, recursive reviews or automatic remediation loops without approval.
 - Independent reviews inspect the actual source code, Git diffs, tests and applicable requirements, not only another agent's summary.
 - Agent-initiated Codex reviews run only through the owner-invoked `/codex-review` workflow, which uses a hardened read-only configuration kept outside this repository. If that workflow is unavailable or refuses to run, stop; do not fall back to another Codex configuration or integration.
+- AI reviews are manual, by any tool or agent. One explicit owner authorization covers one review attempt, whatever its outcome; a retry or re-review needs new authorization. Do not add review gates, hooks or loops that start reviews or remediation automatically. Deterministic validation within an approved task is not an AI review.
 - Report findings with severity, evidence, file/line references and suggested corrections. Distinguish reproduced defects, static findings and optional improvements.
 
 ## Environment

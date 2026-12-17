@@ -2,7 +2,7 @@
 
 Source of truth for current progress and authorization. Requirements live in the other `docs/` files; operating rules live in [AGENTS.md](../AGENTS.md).
 
-**Last updated:** 2026-12-17, against Step 12 (based on `4df73ce`).
+**Last updated:** 2026-12-17, against Step 13 (based on `3833aeb`).
 
 ## Project state
 
@@ -68,7 +68,9 @@ See [AGENTS.md](../AGENTS.md). Default roles: Claude Code implements, Codex revi
 - **Step 12 (Git worktrees):** on-demand strategy tested and **accepted by the owner** on 2026-12-17; not independently reviewed. Operating rules are in [AGENTS.md](../AGENTS.md#worktrees). Independent agent sessions in separate worktrees require future approval.
   - *Verified with a disposable worktree at `4df73ce`:* tracked-file isolation; local settings and `.venv` absent; package resolution to main's `src` by default and to the worktree's with a process-scoped `PYTHONPATH`; launcher refusal outside the pinned root, with no model call; removal refused with an untracked file present; non-forced cleanup.
   - *Not verified:* bringing kept changes back into main, running application tests against worktree code, and concurrent sessions or workloads. `/closeout` was not run in a worktree; static inspection indicates its path handling would fail there.
-- **Deferred:** evaluation of auto permission mode (Step 13). Manual mode remains the policy.
+- **Step 13 (review gate and usage protection):** owner selected manual independent reviews, manual permission mode and no automatic AI review or remediation loops; auto permission mode is not adopted. Policy is in [AGENTS.md](../AGENTS.md#agent-roles).
+  - *Verified by read-only audit on 2026-12-17:* no active review hooks or gate, manual-only review and closeout skills, single-use launcher approvals with no retry path, project-level Codex plugin disablement. No model-backed review or test run. Account-side billing settings were not inspected.
+  - *Known limitations:* delegation and review restrictions rely partly on instructions and manual permission prompts. The launcher labels commit reviews a verified path based on the equivalent manual command; this is not evidence of an end-to-end launcher run.
 - **Requires separate owner approval:** reproduction and remediation of the M2.2 findings; implementation of M2.3 and anything later.
 - No automatic commits, pushes, delegation or review loops.
 - Step 7 (shared agent instructions) and Step 8 (persistent project context) are accepted by the owner.
