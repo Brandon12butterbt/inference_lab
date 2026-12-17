@@ -2,7 +2,7 @@
 
 Source of truth for current progress and authorization. Requirements live in the other `docs/` files; operating rules live in [AGENTS.md](../AGENTS.md).
 
-**Last updated:** 2026-12-17, against Step 13 (based on `3833aeb`).
+**Last updated:** 2026-12-17, against Step 14 (based on `e800050`).
 
 ## Project state
 
@@ -71,6 +71,10 @@ See [AGENTS.md](../AGENTS.md). Default roles: Claude Code implements, Codex revi
 - **Step 13 (review gate and usage protection):** owner selected manual independent reviews, manual permission mode and no automatic AI review or remediation loops; auto permission mode is not adopted. Policy is in [AGENTS.md](../AGENTS.md#agent-roles).
   - *Verified by read-only audit on 2026-12-17:* no active review hooks or gate, manual-only review and closeout skills, single-use launcher approvals with no retry path, project-level Codex plugin disablement. No model-backed review or test run. Account-side billing settings were not inspected.
   - *Known limitations:* delegation and review restrictions rely partly on instructions and manual permission prompts. The launcher labels commit reviews a verified path based on the equivalent manual command; this is not evidence of an end-to-end launcher run.
+- **Step 14 (specialist skills):** `qa-plan`, `security-assess` and `ui-design` added as advisory skills configured for manual-only invocation and **accepted by the owner** on 2026-12-17; not independently reviewed.
+  - *Verified:* static checks of files, frontmatter (including `disable-model-invocation: true`) and references; one successful manual invocation of each. `/qa-plan` output and tool use were observed, in a conversation that was not fresh; the other two results are owner-reported and their tool use is unverified. Tracked files, skill files and settings hashes were unchanged afterward.
+  - *Not verified:* runtime enforcement that model-initiated invocation is disabled for these three skills, adherence to instruction-based boundaries in general (they are not a sandbox), and manual permission prompts as a backstop. Auto mode was reported during Step 14 but was not independently confirmed in each smoke-test conversation.
+  - *Procedural deviation:* implementation proceeded while Auto mode appeared active, although the approval required stopping in that case. The owner chose not to revert.
 - **Requires separate owner approval:** reproduction and remediation of the M2.2 findings; implementation of M2.3 and anything later.
 - No automatic commits, pushes, delegation or review loops.
 - Step 7 (shared agent instructions) and Step 8 (persistent project context) are accepted by the owner.
