@@ -2,7 +2,7 @@
 
 Source of truth for current progress and authorization. Requirements live in the other `docs/` files; operating rules live in [AGENTS.md](../AGENTS.md).
 
-**Last updated:** 2026-12-17, against Step 11 (based on `779c109`).
+**Last updated:** 2026-12-17, against Step 12 (based on `4df73ce`).
 
 ## Project state
 
@@ -65,6 +65,9 @@ See [AGENTS.md](../AGENTS.md). Default roles: Claude Code implements, Codex revi
     - Sandbox protection depends on version-specific permission profiles and must be reverified after upgrades.
     - Runtime monitoring, pattern-based secret scanning and agent-driven approval checks are defense-in-depth measures, not absolute security guarantees.
     - Local security configuration is maintained privately and is not distributed with the repository.
+- **Step 12 (Git worktrees):** on-demand strategy tested and **accepted by the owner** on 2026-12-17; not independently reviewed. Operating rules are in [AGENTS.md](../AGENTS.md#worktrees). Independent agent sessions in separate worktrees require future approval.
+  - *Verified with a disposable worktree at `4df73ce`:* tracked-file isolation; local settings and `.venv` absent; package resolution to main's `src` by default and to the worktree's with a process-scoped `PYTHONPATH`; launcher refusal outside the pinned root, with no model call; removal refused with an untracked file present; non-forced cleanup.
+  - *Not verified:* bringing kept changes back into main, running application tests against worktree code, and concurrent sessions or workloads. `/closeout` was not run in a worktree; static inspection indicates its path handling would fail there.
 - **Deferred:** evaluation of auto permission mode (Step 13). Manual mode remains the policy.
 - **Requires separate owner approval:** reproduction and remediation of the M2.2 findings; implementation of M2.3 and anything later.
 - No automatic commits, pushes, delegation or review loops.

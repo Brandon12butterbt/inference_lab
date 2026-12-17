@@ -74,6 +74,15 @@ Prefer the verified local executables for validation:
 - `uv run --no-sync <command>` is an acceptable equivalent. Plain `uv run` can sync the environment implicitly, and `uv sync` changes it: never synchronize or reinstall dependencies silently; `uv sync` requires approval.
 - `uv run --no-sync streamlit run app.py` launches the local UI, only after `app.py` has been implemented (M4).
 
+## Worktrees
+
+- Use temporary worktrees only when approved for a task or experiment, at `..\inference_lab-worktrees\<name>` on a `work/<slug>` or `exp/<slug>` branch. Independent agent sessions in separate worktrees require separate owner approval.
+- Launch agents from the main checkout and address the worktree by explicit path. Ignored local security settings are not present in a worktree; do not copy them or link local state (`.venv`, `data/`) into one.
+- The main `.venv` imports `inference_lab` from main's `src`. For exploratory checks against worktree code only, set a process-scoped `PYTHONPATH=<worktree>\src`, verify resolution with `importlib.util.find_spec("inference_lab").origin`, and restore the environment. Such checks do not replace official validation from main.
+- Run official validation, `/codex-review` and `/closeout` from main. Bring changes to keep back into a clean main first; do not commit from a worktree or adapt the launcher or skills to run there.
+- Worktrees share Git metadata, CPU and GPU. Do not change Git config or use the stash from one. Run one GPU job at a time, and official benchmarks only from clean main with no concurrent worktree workloads.
+- Before removal, inspect modified, untracked and **ignored** files (`git worktree remove` deletes ignored files without `--force`) and stop on anything unexpected. Use `git worktree remove` without `--force` and `git branch -d`; if either refuses, stop and report.
+
 ## Cost and security
 
 - Use the existing Claude Pro and ChatGPT Plus subscription authentication only. Do not enable paid API usage, extra usage credits, automatic reload, paid limit resets or additional paid services.
