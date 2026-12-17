@@ -2,7 +2,7 @@
 
 Source of truth for current progress and authorization. Requirements live in the other `docs/` files; operating rules live in [AGENTS.md](../AGENTS.md).
 
-**Last updated:** 2026-12-17, against Step 14 (based on `e800050`).
+**Last updated:** 2026-12-17, against Step 15 (based on `614d887`).
 
 ## Project state
 
@@ -75,6 +75,23 @@ See [AGENTS.md](../AGENTS.md). Default roles: Claude Code implements, Codex revi
   - *Verified:* static checks of files, frontmatter (including `disable-model-invocation: true`) and references; one successful manual invocation of each. `/qa-plan` output and tool use were observed, in a conversation that was not fresh; the other two results are owner-reported and their tool use is unverified. Tracked files, skill files and settings hashes were unchanged afterward.
   - *Not verified:* runtime enforcement that model-initiated invocation is disabled for these three skills, adherence to instruction-based boundaries in general (they are not a sandbox), and manual permission prompts as a backstop. Auto mode was reported during Step 14 but was not independently confirmed in each smoke-test conversation.
   - *Procedural deviation:* implementation proceeded while Auto mode appeared active, although the approval required stopping in that case. The owner chose not to revert.
+- **Step 15 (permission optimization):** hybrid permission policy configured, runtime-tested and **adopted by the owner** on 2026-12-17; not independently reviewed. **This supersedes the Manual-only permission policy recorded in Step 13.** The Step 13 and Step 14 entries above remain as records of the policy and events at the time. Manual independent reviews and content-bound closeout are unchanged.
+  - *Policy:* Auto mode for routine, authorized development; native Ask rules for consequential operations; native Deny rules for selected tools and commands. No autonomous delegation, persistent allow rules, Bypass mode or additional paid services. Permission rules are not a sandbox or a substitute for owner authorization.
+  - *Configuration:* 53 Ask, 10 Deny and 0 Allow rules in `.claude/settings.local.json`. Ask covers selected Git operations, `uv` and pip, the hardware-validation and review-launcher run commands, and built-in edits to agent configuration, `scripts/`, `docs/`, agent instructions and dependency files. Deny covers the `Agent` tool, direct `codex` commands, Codex plugin rescue/setup entry points and reads of two credential files. The file is Git-ignored, untracked and machine-local: clones and worktrees do not receive it.
+  - *Rollback:* the pre-Step 15 settings file is saved outside the repository at `%USERPROFILE%\.inferencelab\backups\settings.local.pre-step15.json` (SHA-256 `0B81263E…3D3C`; matched the original before editing and unchanged after runtime testing). To revert, copy it over `.claude/settings.local.json`, start a new session and confirm in `/permissions`.
+  - *Verified statically:* valid JSON; 51 Ask and 3 Deny rules added as approved; the 2 Ask and 7 Deny rules already present were intact; Allow list empty; unrelated project settings and user-level settings unchanged.
+  - *Verified at runtime (Claude Code VS Code extension, Auto mode, 2026-12-17; prompt behavior owner-observed):*
+    - All 16 Ask probes prompted and the owner's denials were enforced: 7 Git, 3 dependency, 2 dummy-path hardware/review commands and 4 protected-directory writes.
+    - `codex --version` was blocked without a prompt. `Agent` was absent from a fresh session's tools and was not invoked.
+    - Controls ran without prompts: a temporary file created and removed under ignored `data/`, and `validate.ps1 -Mode quick` (Ruff check passed; 599 passed, 9 deselected). Reading `AGENTS.md` succeeded.
+    - Local settings, user settings and backup hashes were unchanged; the tree stayed clean at `614d887`; no probe files remained.
+    - An earlier attempt at the first probe, in the session that had edited the settings, prompted but did not establish denial enforcement. One owner-authorized repeat in a fresh session passed.
+  - *Not verified:* most rules and other-shell counterparts individually; runtime behavior of the Ask rules for `AGENTS.md`, `CLAUDE.md`, `pyproject.toml` and `uv.lock` (static only); the approve path as a controlled probe; the standalone CLI; behavior after a Claude Code upgrade.
+  - *Accepted residual risks:* command rules match text, so alternate spellings, options, wrappers or unlisted commands (including some Git writes, `uvx` and `pip3`) can avoid them. `Edit` rules do not stop shell commands or scripts from writing protected files, including the settings file itself. Edits under `src/` and `tests/` do not normally prompt, so implementation scope remains instruction-based. Model downloads and GPU work launched another way are not reliably caught.
+  - *Procedural deviations:*
+    - At the Step 14 closeout, Manual mode could not be confirmed. The owner explicitly waived that precondition for staging, commit and push of `614d887`; all four content-bound checks passed. The waiver postdates the text of the Step 14 entry.
+    - During Step 15 planning, Claude invoked a web-fetch subagent (~124k tokens) without owner authorization, contrary to AGENTS.md. The `Agent` Deny rule was subsequently approved and added.
+  - *Application authorization:* unchanged. Step 15 authorizes no application implementation, M2.2 remediation or M2.3 work.
 - **Requires separate owner approval:** reproduction and remediation of the M2.2 findings; implementation of M2.3 and anything later.
 - No automatic commits, pushes, delegation or review loops.
 - Step 7 (shared agent instructions) and Step 8 (persistent project context) are accepted by the owner.
