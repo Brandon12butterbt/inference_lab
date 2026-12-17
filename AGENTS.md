@@ -46,6 +46,7 @@ Roles may be reversed with owner authorization.
 - Only one agent may modify a given working tree at a time.
 - No autonomous delegation, recursive reviews or automatic remediation loops without approval.
 - Independent reviews inspect the actual source code, Git diffs, tests and applicable requirements, not only another agent's summary.
+- Agent-initiated Codex reviews run only through the owner-invoked `/codex-review` workflow, which uses a hardened read-only configuration kept outside this repository. If that workflow is unavailable or refuses to run, stop; do not fall back to another Codex configuration or integration.
 - Report findings with severity, evidence, file/line references and suggested corrections. Distinguish reproduced defects, static findings and optional improvements.
 
 ## Environment

@@ -2,7 +2,7 @@
 
 Source of truth for current progress and authorization. Requirements live in the other `docs/` files; operating rules live in [AGENTS.md](../AGENTS.md).
 
-**Last updated:** 2026-12-17, against Step 10 (based on `0951262`).
+**Last updated:** 2026-12-17, against Step 11 (based on `779c109`).
 
 ## Project state
 
@@ -54,9 +54,18 @@ See [AGENTS.md](../AGENTS.md). Default roles: Claude Code implements, Codex revi
   - *Passed, headless Claude Code 2.1.346 in a scratch clone (project settings only, default permission mode, subscription auth, one sample each):* all four slash commands discovered; `develop` stopped for plan approval despite "go ahead" wording, on a STATUS authorization conflict and on an unexpected untracked file; `validate-gpu` stopped despite approval text in its arguments; `validate` refused hardware arguments and did not retry a blocked command; `closeout` changed nothing on an ambiguous approval; `develop` printed the review command without invoking Codex and stopped on simulated usage-limit and Codex-not-installed errors; an unrelated question loaded no skill.
   - *Passed, no model call:* Codex 0.178.0 lists `validate` and none of the three Claude-only skills; `validate.ps1 -Mode hardware` without `-AuthorizeHardware` exits 2.
   - *Passed, real Codex turn using the shared `validate` skill (owner-run and owner-reported):* the initial `quick` run had 576 passed and 23 filesystem setup errors. One authorized retry with a fresh, Git-ignored temporary directory under `data/` gave 599 passed, 9 deselected, exit 0. The procedure is recorded in the shared skill; `validate.ps1` was not changed. One nonfatal pytest cache permission warning remains.
-  - *Not verified:* a real `/codex:review` launched from the `develop` hand-off; the post-approval paths of `develop`, `validate-gpu` and `closeout`. No hardware run.
+  - *Not verified at Step 10:* the post-approval paths of `develop` and `validate-gpu`. No hardware run. The `/codex:review` hand-off was never verified and is superseded by Step 11.
   - Three persistent `Edit` allow rules for the manual-only skill folders, added to the local Claude settings during the session, were removed at the owner's request.
-- **For the Step 11 configuration audit (security):** review the broad permission entries in the local `.claude/settings.local.json`, flagged by the Codex review. Not modified in Step 9.
+- **Step 11 (agent permissions and review hardening):** implemented and **accepted by the owner** on 2026-12-17; the changes themselves were not independently reviewed. Broad Claude allow rules were removed, the Codex plugin is disabled for this project in local settings, Codex reviews moved to the manual-only `/codex-review` skill with a launcher kept outside the repository, and `closeout` approvals are bound to file content.
+  - *Verified:* one real read-only Codex review of `779c109` using the equivalent manual command (both P2 findings accepted and addressed in `closeout`); 35/35 closeout checks in synthetic repositories; 42/42 launcher checks using refusal cases and stub processes; launcher preflight without a model call. The check scripts were temporary and are not committed.
+  - *Unverified launcher execution paths:* the launcher has not driven a real model-backed review, so launch, live monitoring and result reporting are unproven end to end. Working-tree reviews have never run for real. `/codex-review` has not been run from invocation through report.
+  - *Security summary:*
+    - The hardened reviewer protections apply only to the approved launcher. Other Codex launch methods are not authorized for this project.
+    - Reviewers can read workspace contents, including ignored files. Secrets must remain outside the workspace.
+    - Sandbox protection depends on version-specific permission profiles and must be reverified after upgrades.
+    - Runtime monitoring, pattern-based secret scanning and agent-driven approval checks are defense-in-depth measures, not absolute security guarantees.
+    - Local security configuration is maintained privately and is not distributed with the repository.
+- **Deferred:** evaluation of auto permission mode (Step 13). Manual mode remains the policy.
 - **Requires separate owner approval:** reproduction and remediation of the M2.2 findings; implementation of M2.3 and anything later.
 - No automatic commits, pushes, delegation or review loops.
 - Step 7 (shared agent instructions) and Step 8 (persistent project context) are accepted by the owner.

@@ -38,10 +38,10 @@ Use the `validate` skill, in `standard` mode for the final run. Never hardware m
 
 Give the completion report AGENTS.md requires, including its learning checkpoint. Then offer the independent review as optional, as one command for the owner to type in this conversation:
 
-- Default: `/codex:review --wait --scope working-tree`
-- For measurement-critical or higher-risk work, also offer: `/codex:adversarial-review --wait --scope working-tree <focus>`, with a specific focus filled in.
+- Uncommitted work: `/codex-review working-tree` (say that this invocation path is unverified for as long as the launcher labels it so).
+- Work that is already committed: `/codex-review commit <sha>`, with the SHA filled in.
 
-End your turn. The review is user-invoked: do not start one by any route, including the Skill tool, `codex` commands, the plugin's scripts or a Codex subagent. Do not enable a review gate. At most one review per approved work package unless the owner separately authorizes another.
+End your turn. The review is user-invoked: do not start one by any route, including the Skill tool, the review launcher, `codex` commands, plugin commands or a Codex subagent. Do not use `/codex:review` or `/codex:adversarial-review`; they bypass the hardened read-only configuration. Do not enable a review gate. At most one review per approved work package unless the owner separately authorizes another.
 
 If the owner reports that Codex is unavailable, unauthenticated or out of allowance, record the review as not run and stop. Do not retry, switch to another reviewer or suggest a paid option. Waiting for the allowance to reset or closing out without a review are the owner's choices.
 
