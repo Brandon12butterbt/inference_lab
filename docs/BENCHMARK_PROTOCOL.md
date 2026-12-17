@@ -1,6 +1,6 @@
 # InferenceLab — Benchmark Protocol v0.2
 
-**Status:** Revision r2, approved by the owner. Implementation is authorized incrementally by work package (see `TASKS.md` and `CLAUDE.md`).  
+**Status:** Revision r2, approved by the owner. Implementation is authorized incrementally by work package (current authorization: `STATUS.md`).\
 **Methodology identifier:** `inferencelab-protocol-v0.2` (stored with every experiment).  
 **Purpose:** Define controlled steady-state **model-execution** benchmarking on CPU vs NVIDIA CUDA GPU.  
 **Precedence:** For benchmarking requirements this document outranks `SPEC.md`, which outranks `ARCHITECTURE.md`, which outranks `TASKS.md`. Remaining conflicts must be raised with the owner, not resolved silently (see `CLAUDE.md`).  

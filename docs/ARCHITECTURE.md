@@ -1,6 +1,6 @@
 # InferenceLab — Architecture v1.0 (revision r2)
 
-**Status:** Revision r2, approved by the owner. Implementation proceeds milestone by milestone (M1 authorized incrementally by work package); this document alone does not authorize any work package.  
+**Status:** Revision r2, approved by the owner. Implementation proceeds milestone by milestone; current implementation authorization is recorded in `STATUS.md`, and this document alone does not authorize any work package.\
 **Scope:** One-machine, local, single-user benchmarking app.  
 **Precedence (benchmarking requirements):** `BENCHMARK_PROTOCOL.md` > `SPEC.md` > `ARCHITECTURE.md` > `TASKS.md`.
 
@@ -189,7 +189,7 @@ Behavior:
 - **GPU (conditional):** marked `gpu`; skips cleanly when CUDA is unavailable; validates a real CUDA forward computation, the CPU/CUDA parity check, and synchronized timing. On the reference machine these must be executed and passing, not skipped, to count as GPU acceptance.
 - **Failure paths (M3):** worker killed or non-zero exit → `failed` / `WORKER_CRASHED`; stale `running` row → `interrupted`; second concurrent run refused. These use simulated workers and temporary databases (unit-test fixtures only).
 - **Dashboard:** UI smoke check and history rendering later; no hard-coded results.
-- **Quality:** `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .`.
+- **Quality:** `.\.venv\Scripts\python.exe -m pytest -v`, `.\.venv\Scripts\ruff.exe check .`, `.\.venv\Scripts\ruff.exe format --check .` (or their `uv run --no-sync` equivalents).
 
 ## 8. Subprocess orchestration (introduced in M3)
 

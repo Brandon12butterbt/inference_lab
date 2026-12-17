@@ -1,6 +1,6 @@
 # InferenceLab — Implementation Roadmap and Milestones (revision r2)
 
-**Status:** Revision r2, approved by the owner. M1 is authorized incrementally by work package (M1.1 first); do not start a later work package or milestone until the owner explicitly authorizes it.  
+**Status:** Revision r2, approved by the owner. Current implementation authorization is recorded in `STATUS.md`; do not start a work package or milestone until the owner explicitly authorizes it.\
 **Precedence (benchmarking requirements):** `BENCHMARK_PROTOCOL.md` > `SPEC.md` > `ARCHITECTURE.md` > `TASKS.md`. Open decisions are tracked in `SPEC.md` §8.
 
 ## Workflow rules
@@ -43,7 +43,7 @@ GPU tests are marked `gpu` and skip cleanly when CUDA is unavailable. On the ref
 - Batch sequencing tests pass (positions, wraparound, identical order).
 - CPU forward on a prepared batch returns finite logits of shape `[batch, 2]`; the resolved attention backend equals the requested one or the owner has chosen an alternative.
 - Parity function is unit tested with synthetic pass/fail cases. On the reference machine the real CUDA-vs-CPU parity test is executed, passes, and its measured `max_abs_diff` / `max_rel_diff` are reported. If the real difference exceeds the tolerance, stop and report; do not loosen it.
-- No benchmark results are invented; `uv run pytest`, `uv run ruff check .` and `uv run ruff format --check .` pass; GPU acceptance follows the conditional GPU rule.  
+- No benchmark results are invented; `.\.venv\Scripts\python.exe -m pytest -v`, `.\.venv\Scripts\ruff.exe check .` and `.\.venv\Scripts\ruff.exe format --check .` (or their `uv run --no-sync` equivalents) pass; GPU acceptance follows the conditional GPU rule.\
 **Suggested Claude:** Sonnet 5.5 Medium for scaffold; Opus High only if an unexpected model/CUDA compatibility issue needs deep analysis.
 
 ## M2 — Measurement engine, metric math, profiling and headless benchmark (≈ Week 2)

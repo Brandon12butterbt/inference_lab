@@ -1,6 +1,6 @@
 # InferenceLab — Product Specification (MVP v1.0, revision r2)
 
-**Status:** Revision r2, approved by the owner. Implementation is authorized incrementally by work package; each package needs explicit owner approval.  
+**Status:** Revision r2, approved by the owner. Implementation is authorized incrementally by work package; each package needs explicit owner approval. Current implementation authorization is recorded in `STATUS.md`.\
 **Prepared:** 2026-10-31  
 **Related:** `ARCHITECTURE.md`, `BENCHMARK_PROTOCOL.md`, `TASKS.md`, repository-root `CLAUDE.md`  
 **Precedence (benchmarking requirements):** `BENCHMARK_PROTOCOL.md` > `SPEC.md` > `ARCHITECTURE.md` > `TASKS.md`. If documents still conflict, stop and ask the owner.
@@ -16,7 +16,7 @@ A user can start InferenceLab locally, choose CPU or CUDA GPU, select a supporte
 ## 2. Target environment and stack
 
 - **OS / hardware:** Windows 11; AMD Ryzen 9 9900X3D (12 cores); 32 GB RAM; NVIDIA GeForce RTX 5070 Ti (16 GB VRAM).
-- **Python:** 3.12, using the project's uv-managed `.venv` (not whatever `python` resolves to globally).
+- **Python:** official Windows Python 3.12 in the project's `.venv` (not whatever `python` resolves to globally); uv manages the locked dependencies.
 - **Libraries:** PyTorch (installed CUDA 12.8 build), Hugging Face Transformers, Streamlit, Pandas, NumPy, psutil, SQLite standard library; `pytest` and `ruff` for development. The benchmark subprocess uses only the standard library (`subprocess`, `json`).
 - **Authority for versions:** `uv.lock` is authoritative. At revision r2 it resolves PyTorch 2.11.0+cu128, Transformers **5.22.1**, Streamlit 1.66.1, Pandas **2.2.3**, psutil 7.2.2, NumPy 2.5.4, pytest 9.2.0 and Ruff 0.17.3. Verify against `uv.lock` rather than assuming these remain unchanged; every run records the versions actually used.
 - **Windows compatibility note:** A later Pandas release was blocked by Windows Smart App Control on this machine. Do not upgrade Pandas 2.2.3, disable Smart App Control, or change the working PyTorch index/driver without explicit approval.
@@ -101,7 +101,7 @@ Resolved in revision r2: fixture generation/storage method (§3, Protocol §2.1)
 
 Still open — each must be resolved explicitly, with owner approval where noted:
 
-1. **Model revision hash** — choose and pin the exact commit during M1 (requires permission for the first model download).
+1. **Model revision hash** — *Resolved in M1:* pinned to `714eb0fa89d2f80546fda750413ed43d93601a13` (`src/inference_lab/config.py`, commit `a71ef2a`).
 2. **Attention backend** — verify `attn_implementation="sdpa"` is supported by DistilBERT in the locked Transformers 5.22.1; if not, the owner chooses the baseline (e.g. `eager`). Also validate the explicit FP32 loading API against 5.22.1 before writing loader code; do not change installed versions as a first troubleshooting step.
 3. **Parity tolerance** — measure the real CPU/CUDA difference in M1 and confirm `atol = rtol = 1e-3`; any loosening needs owner approval.
 4. **Stability threshold (10 %)** and the **hardware-aware `cpu_threads` default** (physical cores via psutil, else logical, else 1; resolves to 12 on the reference machine and is saved with each experiment) — review against real data after M2/M5. Hardware suitability checks and warnings for explicit thread counts are deferred to the benchmark engine (M2).
