@@ -22,11 +22,14 @@ from inference_lab.config import BenchmarkConfig
 from inference_lab.manifest import verify_fixture
 from inference_lab.parity import ParityStatus, run_parity_check
 
-pytestmark = pytest.mark.skipif(
-    os.environ.get("INFERENCE_LAB_RUN_MODEL_INTEGRATION") != "1",
-    reason="opt-in: set INFERENCE_LAB_RUN_MODEL_INTEGRATION=1 (cache-only, needs the "
-    "cached model; the CUDA test also needs a CUDA GPU)",
-)
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skipif(
+        os.environ.get("INFERENCE_LAB_RUN_MODEL_INTEGRATION") != "1",
+        reason="opt-in: set INFERENCE_LAB_RUN_MODEL_INTEGRATION=1 (cache-only, needs "
+        "the cached model; the CUDA test also needs a CUDA GPU)",
+    ),
+]
 
 
 def summarize(result):
@@ -63,6 +66,7 @@ def check_structure(result, device):
     assert result.thread_settings.requested == result.thread_settings.effective
 
 
+@pytest.mark.slow
 def test_real_cpu_timing_smoke_batch_4():
     config = BenchmarkConfig(device="cpu", batch_size=4)
     model, _ = models.load_model(config)
@@ -76,6 +80,8 @@ def test_real_cpu_timing_smoke_batch_4():
     assert result.timing_mechanism == "perf_counter_ns"
 
 
+@pytest.mark.gpu
+@pytest.mark.slow
 def test_real_cuda_timing_smoke_batch_4():
     # Checked here, after the opt-in gate, so ordinary collection never queries CUDA.
     if not models.cuda_available():

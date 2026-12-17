@@ -26,6 +26,15 @@ name = "pytorch-cu128"
 url = "https://download.pytorch.org/whl/cu128"
 explicit = true
 
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+strict_markers = true
+markers = [
+    "gpu: requires a real CUDA device",
+    "integration: uses the real cached model; opt-in via INFERENCE_LAB_RUN_MODEL_INTEGRATION=1",
+    "slow: runs the full warm-up and trial counts on the real model",
+]
+
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",

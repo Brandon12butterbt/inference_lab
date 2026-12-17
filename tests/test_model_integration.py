@@ -24,11 +24,14 @@ from inference_lab.dataset import generate_texts, text_sha256
 from inference_lab.manifest import load_manifest, verify_fixture
 from inference_lab.tokenization import tokenize_fixture
 
-pytestmark = pytest.mark.skipif(
-    os.environ.get("INFERENCE_LAB_RUN_MODEL_INTEGRATION") != "1",
-    reason="opt-in: set INFERENCE_LAB_RUN_MODEL_INTEGRATION=1 (cache-only, needs the "
-    "approved model download)",
-)
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skipif(
+        os.environ.get("INFERENCE_LAB_RUN_MODEL_INTEGRATION") != "1",
+        reason="opt-in: set INFERENCE_LAB_RUN_MODEL_INTEGRATION=1 (cache-only, needs "
+        "the approved model download)",
+    ),
+]
 
 APPROVED_TEXT_SHA256 = (
     "176cea2eb9a132a7647ab2632f8061448042477fa7a040cd02721e5d38030d2f"
@@ -116,6 +119,7 @@ def test_real_fixture_tokenization_facts(config):
     print("verified tokenizer-dependent facts:", verified.manifest_facts())
 
 
+@pytest.mark.gpu
 def test_cuda_placement_keeps_the_pinned_model(config):
     # Checked here, after the module's opt-in gate, so importing this module
     # during ordinary collection never queries CUDA.

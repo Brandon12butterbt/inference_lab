@@ -68,6 +68,8 @@ Prefer the verified local executables for validation:
 .\.venv\Scripts\ruff.exe format --check .
 ```
 
+- `scripts/validate.ps1` bundles these checks (`-Mode quick` or `-Mode standard`). Run it with a process-level policy, never by changing a persistent one: `powershell -NoProfile -ExecutionPolicy RemoteSigned -File scripts\validate.ps1 -Mode standard`. If it is blocked, stop and report.
+- `-Mode hardware -AuthorizeHardware` loads the cached model and uses the GPU: run it only with owner approval.
 - `uv run --no-sync <command>` is an acceptable equivalent. Plain `uv run` can sync the environment implicitly, and `uv sync` changes it: never synchronize or reinstall dependencies silently; `uv sync` requires approval.
 - `uv run --no-sync streamlit run app.py` launches the local UI, only after `app.py` has been implemented (M4).
 

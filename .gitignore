@@ -30,3 +30,6 @@ data/*
 # Editor files
 .vscode/
 .idea/
+
+# Machine-local Claude Code permissions
+/.claude/settings.local.json

@@ -20,13 +20,17 @@ from inference_lab.errors import InferenceLabError
 from inference_lab.manifest import verify_fixture
 from inference_lab.parity import ParityStatus, run_parity_check
 
-pytestmark = pytest.mark.skipif(
-    os.environ.get("INFERENCE_LAB_RUN_MODEL_INTEGRATION") != "1",
-    reason="opt-in: set INFERENCE_LAB_RUN_MODEL_INTEGRATION=1 (cache-only, needs the "
-    "cached model and a CUDA GPU)",
-)
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skipif(
+        os.environ.get("INFERENCE_LAB_RUN_MODEL_INTEGRATION") != "1",
+        reason="opt-in: set INFERENCE_LAB_RUN_MODEL_INTEGRATION=1 (cache-only, needs "
+        "the cached model and a CUDA GPU)",
+    ),
+]
 
 
+@pytest.mark.gpu
 def test_real_cpu_cuda_parity_batch_4_position_10():
     # Checked here, after the opt-in gate, so ordinary collection never queries CUDA.
     if not models.cuda_available():

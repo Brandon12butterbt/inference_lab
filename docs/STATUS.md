@@ -2,7 +2,7 @@
 
 Source of truth for current progress and authorization. Requirements live in the other `docs/` files; operating rules live in [AGENTS.md](../AGENTS.md).
 
-**Last updated:** 2026-12-16, against `main` at `b9ef79c`.
+**Last updated:** 2026-12-16, against Step 9 (based on `ccdf814`).
 
 ## Project state
 
@@ -29,11 +29,14 @@ Both are static findings from independent Codex review: not yet reproduced, not 
 
 ## Verification
 
-- **Historical, reported only:** the M2.2 development report recorded 595 tests passed, 9 skipped, and successful Ruff checks. Not re-run for this document.
-- **No current claim** of passing tests or GPU acceptance.
-- Real-model integration tests are opt-in (`INFERENCE_LAB_RUN_MODEL_INTEGRATION=1`) and cache-only.
-- **Outstanding M2 acceptance objective:** an explicit test demonstrating that synchronized CUDA timing is not merely dispatch timing (Protocol §9). No such test exists at `b9ef79c`.
-- No `gpu` pytest marker is configured or used at `b9ef79c`; the real-model tests are gated by `skipif` (tool configuration is open in `SPEC.md` §8).
+- **Run on 2026-12-16** (Step 9 working tree before commit, via `scripts/validate.ps1`, process-level RemoteSigned):
+  - `quick`: exit 0; Ruff check passed; 599 passed, 9 deselected.
+  - `standard`: exit 0; Ruff check and format check passed; 599 passed, 9 skipped.
+- The suite has 608 tests: the 604 that existed at `ccdf814` plus 4 validation infrastructure regression tests (`tests/test_validation_infrastructure.py`).
+- Markers: `integration` (9 tests), `gpu` (3), `slow` (2). Real-model tests remain opt-in (`INFERENCE_LAB_RUN_MODEL_INTEGRATION=1`) and cache-only.
+- `tests/conftest.py` establishes Hugging Face offline mode before `huggingface_hub` is imported and refuses to run otherwise. The socket block covers `socket.connect` only; it is not a general network sandbox.
+- **No GPU acceptance claim.** Hardware mode was not run against the real model or GPU; its failure paths were checked with stub tests only.
+- **Outstanding M2 acceptance objective:** an explicit test demonstrating that synchronized CUDA timing is not merely dispatch timing (Protocol §9). No such test exists. A passing hardware-mode run would not by itself complete M2 GPU acceptance.
 
 ## Operating model
 
@@ -42,6 +45,10 @@ See [AGENTS.md](../AGENTS.md). Default roles: Claude Code implements, Codex revi
 ## Authorization and next action
 
 - **Currently authorized:** no application implementation.
+- **Step 9 (automated validation):** implemented, validated as above and **accepted by the owner** on 2026-12-16, including both review corrections. One independent Codex review (static) was run on 2026-12-16; the owner accepted both findings:
+  1. *P1, local Claude permission settings not excluded by a repository rule* (only a global Git ignore rule covered it). Remediated in `.gitignore`; verified that the repository rule matches and the file is neither tracked nor staged.
+  2. *P2, hardware mode did not detect a required GPU test losing its `gpu` marker.* Reproduced with stub tests (exit 0), then remediated with an independent `-m gpu` collection check before the integration run. All 24 simulated checks pass, including each required marker removed, all removed, and uninterpretable collection output. No real hardware run. No second review.
+- **For the Step 11 configuration audit (security):** review the broad permission entries in the local `.claude/settings.local.json`, flagged by the Codex review. Not modified in Step 9.
 - **Requires separate owner approval:** reproduction and remediation of the M2.2 findings; implementation of M2.3 and anything later.
 - No automatic commits, pushes, delegation or review loops.
 - Step 7 (shared agent instructions) and Step 8 (persistent project context) are accepted by the owner.
