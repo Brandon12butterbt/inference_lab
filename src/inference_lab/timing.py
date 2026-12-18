@@ -214,9 +214,27 @@ def prepare_inputs(
 # --- sample validation ------------------------------------------------------------------
 
 
+def _int_exceeds_float64(value: int) -> bool:
+    """True if ``value`` is an ``int`` that cannot be converted to a finite float64.
+
+    Python ints are unbounded; ``math.isfinite`` and ``float`` raise
+    ``OverflowError`` for them, so this is decided before any such call.
+    """
+    try:
+        float(value)
+    except OverflowError:
+        return True
+    return False
+
+
 def validate_samples(samples: list[list[float]], trials: int, per_trial: int) -> None:
     """Raise ``INVALID_MEASUREMENT`` unless there are ``trials`` x ``per_trial``
-    finite, strictly positive samples."""
+    finite, strictly positive samples.
+
+    An ``int`` too large for a float64 is reported as an invalid sample. It is
+    described by its bit length, never by ``repr``: ``repr`` of an int with more
+    than 4300 digits raises ``ValueError``.
+    """
     problems = []
     if len(samples) != trials:
         problems.append(f"expected {trials} trials, got {len(samples)}")
@@ -226,6 +244,11 @@ def validate_samples(samples: list[list[float]], trials: int, per_trial: int) ->
         for i, value in enumerate(trial):
             if not isinstance(value, (int, float)) or isinstance(value, bool):
                 problems.append(f"trial {t} sample {i} is not a number: {value!r}")
+            elif isinstance(value, int) and _int_exceeds_float64(value):
+                problems.append(
+                    f"trial {t} sample {i} is an integer of {value.bit_length()} bits, "
+                    "too large to be a finite float64"
+                )
             elif not math.isfinite(value) or value <= 0:
                 problems.append(
                     f"trial {t} sample {i} is not finite and strictly positive: {value!r}"

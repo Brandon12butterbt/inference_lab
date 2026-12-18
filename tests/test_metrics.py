@@ -285,6 +285,7 @@ def assert_invalid_measurement(samples, batch_size=4):
     with pytest.raises(InferenceLabError) as err:
         compute_metrics(samples, batch_size)
     assert err.value.code is ErrorCode.INVALID_MEASUREMENT
+    return err
 
 
 @pytest.mark.parametrize(
@@ -397,3 +398,179 @@ def test_synthetic_demo_throughput_scales_with_batch_size_and_inversely_with_tim
     )
     slower = compute_metrics([const(20)] * 3, 8).aggregate
     assert slower.aggregate_throughput_inputs_per_sec == pytest.approx(rates[8] / 2)
+
+
+# --- exact stability classification (M2.2 remediation) ------------------------------------
+# SYNTHETIC inputs only. The reference below is independent of ``metrics``: plain
+# ``Fraction`` arithmetic on the exact float values.
+
+
+def exact_spread_pct(samples):
+    meds = []
+    for trial in samples:
+        s = sorted(Fraction(x) for x in trial)
+        meds.append((s[24] + s[25]) / 2)
+    mid = sorted(meds)[1]
+    return (max(meds) - min(meds)) / mid * 100
+
+
+def split_trial(low, high):
+    """SYNTHETIC trial: 25 x low, 25 x high, so its exact median is their midpoint."""
+    return [low] * 25 + [high] * 25
+
+
+def _sub_resolution_cases():
+    # Units of u = 2**-53, all values in [1, 2). With integer unit counts L, M, H:
+    # 100 * (H - L) - 10 * M = +/-10 u, i.e. the exact spread is 10 +/- ~5.8e-16 %,
+    # smaller than half the float spacing at 10 (~8.9e-16), so float(spread) == 10.0.
+    u = 2.0**-53
+    low = 7 * 2**51  # 1.75, even => a plain float
+    d = int(0.19 * 2**53) // 2 * 2  # even, so low + d is a plain float too
+    cases = []
+    for sign in (+1, -1):  # +1: 100 d - 10 m = +10 (above), -1: = -10 (below)
+        mid_units = 10 * d - sign  # odd => the midpoint of two adjacent floats
+        a = math.ldexp(mid_units - 1, -53)
+        b = math.ldexp(mid_units + 1, -53)
+        samples = [const(low * u), split_trial(a, b), const((low + d) * u)]
+        cases.append(
+            (samples, StabilityFlag.UNSTABLE if sign > 0 else StabilityFlag.STABLE)
+        )
+    return cases
+
+
+_NEXT = math.nextafter
+_BOUNDARY_CASES = [
+    # (id, samples, expected flag)
+    ("exactly-10", with_medians(100.0, 100.0, 110.0), StabilityFlag.STABLE),
+    (
+        "one-ulp-above",
+        with_medians(100.0, 100.0, _NEXT(110.0, math.inf)),
+        StabilityFlag.UNSTABLE,
+    ),
+    (
+        "one-ulp-below",
+        with_medians(100.0, 100.0, _NEXT(110.0, 0.0)),
+        StabilityFlag.STABLE,
+    ),
+    (
+        "half-ulp-median-above (STATUS finding 1)",
+        [const(10.0), const(10.0), split_trial(11.0, _NEXT(11.0, math.inf))],
+        StabilityFlag.UNSTABLE,
+    ),
+    (
+        "half-ulp-median-below",
+        [const(10.0), const(10.0), split_trial(_NEXT(11.0, 0.0), 11.0)],
+        StabilityFlag.STABLE,
+    ),
+    (
+        "equal-middle-pair-above",
+        [const(10.0), const(10.0), const(_NEXT(11.0, 12.0))],
+        StabilityFlag.UNSTABLE,
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("samples", "expected"),
+    [pytest.param(s, f, id=i) for i, s, f in _BOUNDARY_CASES],
+)
+def test_flag_matches_exact_rational_oracle_at_the_boundary(samples, expected):
+    agg = compute_metrics(samples, 1).aggregate
+    exact = exact_spread_pct(samples)
+    assert (exact > 10) == (expected is StabilityFlag.UNSTABLE)  # the table agrees
+    assert agg.stability_flag is expected
+    assert agg.trial_median_spread_pct == float(
+        exact
+    )  # correctly rounded, unchanged type
+    assert type(agg.trial_median_spread_pct) is float
+
+
+def test_reported_spread_of_the_original_finding_is_the_rounded_exact_value():
+    samples = [
+        const(10.0),
+        const(10.0),
+        split_trial(11.0, math.nextafter(11.0, math.inf)),
+    ]
+    result = compute_metrics(samples, 1)
+    assert result.trials[2].trial_median_ms == 11.0  # float rounding of the median
+    assert result.aggregate.trial_median_spread_pct == 10.000000000000009
+    assert result.aggregate.stability_flag is StabilityFlag.UNSTABLE
+
+
+@pytest.mark.parametrize(
+    ("samples", "expected"),
+    [
+        pytest.param(s, f, id=f"sub-resolution-{f.value}")
+        for s, f in _sub_resolution_cases()
+    ],
+)
+def test_spread_above_or_below_10_by_less_than_float_resolution_keeps_exact_class(
+    samples, expected
+):
+    # The exact spread is above (or below) 10 but its correctly rounded float is
+    # exactly 10.0. The flag follows the exact value; the reported float cannot show it.
+    exact = exact_spread_pct(samples)
+    assert exact != 10
+    assert float(exact) == 10.0
+    agg = compute_metrics(samples, 1).aggregate
+    assert agg.trial_median_spread_pct == 10.0
+    assert agg.stability_flag is expected
+
+
+def test_stability_flag_helper_accepts_exact_fractions_and_floats():
+    assert metrics.stability_flag(Fraction(10)) is StabilityFlag.STABLE
+    assert (
+        metrics.stability_flag(Fraction(10) + Fraction(1, 10**30))
+        is StabilityFlag.UNSTABLE
+    )
+    assert (
+        metrics.stability_flag(Fraction(10) - Fraction(1, 10**30))
+        is StabilityFlag.STABLE
+    )
+    assert metrics.stability_flag(10.0) is StabilityFlag.STABLE
+
+
+def test_odd_and_even_sample_medians_are_exact():
+    # Only the 3x50 shape is accepted publicly; the helper is exact for any length.
+    assert metrics._exact_median([3.0, 1.0, 2.0]) == 2
+    assert metrics._exact_median([1.0, 2.0]) == Fraction(3, 2)
+    a, b = 1.0, math.nextafter(1.0, 2.0)
+    assert metrics._exact_median([a, b]) == (Fraction(a) + Fraction(b)) / 2
+
+
+# --- oversized integer samples (M2.2 remediation) ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "big",
+    [
+        pytest.param(10**400, id="10**400"),
+        pytest.param(-(10**400), id="-10**400"),
+        pytest.param(2**1024, id="2**1024"),
+        pytest.param(10**5000, id="10**5000-beyond-repr-limit"),
+        pytest.param(-(10**5000), id="-10**5000-beyond-repr-limit"),
+    ],
+)
+def test_oversized_int_sample_is_invalid_measurement_not_overflow(big):
+    samples = ramp()
+    samples[1][3] = big
+    err = assert_invalid_measurement(samples)
+    assert len(str(err.value)) < 1000  # described by bit length, never a huge repr
+    assert "bits" in str(err.value)
+
+
+def test_oversized_int_is_rejected_by_the_shared_validator_directly():
+    from inference_lab import timing
+
+    samples = ramp()
+    samples[0][0] = 10**5000
+    with pytest.raises(InferenceLabError) as err:
+        timing.validate_samples(samples, 3, 50)
+    assert err.value.code is ErrorCode.INVALID_MEASUREMENT
+    assert all(len(p) < 200 for p in err.value.details["problems"])
+
+
+def test_largest_convertible_int_is_still_a_valid_sample():
+    samples = ramp()
+    samples[1][10] = 10**308
+    assert compute_metrics(samples, 4).latency_samples_ms[1][10] == 1e308

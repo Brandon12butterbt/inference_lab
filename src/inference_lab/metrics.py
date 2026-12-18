@@ -21,11 +21,20 @@ Formulas (``B`` = batch size, ``s_i`` = one batch latency in ms):
 
 Sums use ``math.fsum`` (exactly rounded) so the totals do not depend on summation
 order. An ``unstable`` run is still a valid measurement.
+
+Stability is decided in exact rational arithmetic (``fractions.Fraction``; a float64
+converts exactly). The trial medians (the mean of the two middle samples for an even
+count), their spread and the comparison with the threshold are never rounded first.
+The reported ``trial_median_ms`` and ``trial_median_spread_pct`` are the correctly
+rounded floats of those exact values, so a spread that is exactly above the threshold
+may be *reported* as ``10.0`` while the flag is ``unstable``: the flag follows the
+exact value, not the printed float.
 """
 
 import enum
 import math
 from dataclasses import asdict, dataclass
+from fractions import Fraction
 from typing import Any
 
 import numpy as np
@@ -104,8 +113,12 @@ def _check_batch_size(batch_size: Any) -> None:
         )
 
 
-def stability_flag(spread_pct: float) -> StabilityFlag:
-    """``unstable`` only if the spread is strictly above the threshold."""
+def stability_flag(spread_pct: float | Fraction) -> StabilityFlag:
+    """``unstable`` only if the spread is strictly above the threshold.
+
+    Accepts an exact ``Fraction``: Python compares a ``Fraction`` with a float
+    exactly, so this single comparison serves both the exact and the float case.
+    """
     if spread_pct > STABILITY_SPREAD_THRESHOLD_PCT:
         return StabilityFlag.UNSTABLE
     return StabilityFlag.STABLE
@@ -174,9 +187,21 @@ def _require_finite_metrics(result: "MetricsResult") -> None:
         )
 
 
+def _exact_median(values: Any) -> Fraction:
+    """Exact median of finite numbers: the mean of the two middle values if even."""
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    if len(ordered) % 2:
+        return Fraction(ordered[middle])
+    return (Fraction(ordered[middle - 1]) + Fraction(ordered[middle])) / 2
+
+
 def _calculate(samples: list[list[float]], batch_size: int) -> "MetricsResult":
     trials = []
+    exact_medians = []
     for index, trial in enumerate(samples):
+        exact_median = _exact_median(trial)
+        exact_medians.append(exact_median)
         seconds = math.fsum(trial) / MS_PER_SECOND
         inputs = batch_size * len(trial)
         trials.append(
@@ -185,15 +210,17 @@ def _calculate(samples: list[list[float]], batch_size: int) -> "MetricsResult":
                 sum_batch_execution_seconds=seconds,
                 total_processed_inputs=inputs,
                 throughput_inputs_per_sec=inputs / seconds,
-                trial_median_ms=float(np.median(trial)),
+                trial_median_ms=float(exact_median),
             )
         )
 
     everything = np.array([s for trial in samples for s in trial], dtype=np.float64)
     total_inputs = sum(t.total_processed_inputs for t in trials)
     total_seconds = math.fsum(t.sum_batch_execution_seconds for t in trials)
-    medians = [t.trial_median_ms for t in trials]
-    spread = (max(medians) - min(medians)) / float(np.median(medians)) * 100
+    exact_spread = (
+        (max(exact_medians) - min(exact_medians)) / _exact_median(exact_medians) * 100
+    )
+    spread = float(exact_spread)
 
     aggregate = AggregateMetrics(
         p50_batch_latency_ms=float(np.percentile(everything, 50)),
@@ -205,7 +232,7 @@ def _calculate(samples: list[list[float]], batch_size: int) -> "MetricsResult":
         aggregate_throughput_inputs_per_sec=total_inputs / total_seconds,
         trial_median_spread_pct=spread,
         stability_threshold_pct=STABILITY_SPREAD_THRESHOLD_PCT,
-        stability_flag=stability_flag(spread),
+        stability_flag=stability_flag(exact_spread),
     )
     return MetricsResult(batch_size, trials, aggregate, samples)
 

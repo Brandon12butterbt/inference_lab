@@ -2,7 +2,7 @@
 
 Source of truth for current progress and authorization. Requirements live in the other `docs/` files; operating rules live in [AGENTS.md](../AGENTS.md).
 
-**Last updated:** 2026-12-17, against Step 15 (based on `614d887`).
+**Last updated:** 2026-12-17, against the M2.2 remediation closeout (based on `4bff4f8`).
 
 ## Project state
 
@@ -13,26 +13,46 @@ Current milestone: **M2 — Measurement engine, metrics, profiling and headless 
 | M0 — specifications and environment baseline | Implemented, committed | `3844651`, `03b4752` |
 | M1 — config, fixture, model loading, parity | Implemented, committed | `b95cf5c`, `e9d436b`, `a71ef2a`, `255bf5d` |
 | M2.1 — CPU/CUDA timing component | Implemented, committed | `51c9cf0` |
-| M2.2 — metrics and stability | Implemented, committed; independently reviewed (static), **findings unresolved** | `b9ef79c` |
+| M2.2 — metrics and stability | Implemented; both independent review findings reproduced, remediated, validated and accepted by the owner. Remediation not independently re-reviewed | `b9ef79c` (implementation); remediation included in the M2.2 remediation closeout commit |
 | M2.3 — memory and hardware profiling | Next planned, **not authorized** | — |
 | M2.4 — integrated headless benchmark | Future | — |
 | M3–M5 | Future | — |
 
 "Implemented" and "committed" do not imply freshly tested or accepted; see Verification.
 
-## Open review findings
+## Resolved review findings (M2.2)
 
-Both are static findings from independent Codex review: not yet reproduced, not fixed. References checked against `b9ef79c`.
+Two static findings from the independent Codex review of `b9ef79c`, both Medium. Both were reproduced, remediated, validated and **accepted by the owner** on 2026-12-17. The remediation was **not independently re-reviewed**; the owner decided not to request another review. It is included in the M2.2 remediation closeout commit.
 
-1. **Medium — median rounding may hide an unstable spread.** [metrics.py:188-196](../src/inference_lab/metrics.py#L188-L196) computes the spread from float64 trial medians. Reported case: two trials of constant 10 ms and a third with 25 samples of `11.0` and 25 of `math.nextafter(11.0, math.inf)`. The exact spread is strictly above the 10% threshold, but the third median may round to `11.0` and be flagged `stable`.
-2. **Medium — oversized integer samples may escape as `OverflowError`.** A sample such as `10**400` passes the `int` type check and reaches `math.isfinite` at [timing.py:229](../src/inference_lab/timing.py#L229), called from [metrics.py:131](../src/inference_lab/metrics.py#L131). Both that call and the float conversion at [metrics.py:132](../src/inference_lab/metrics.py#L132) precede the `try` at [metrics.py:133-136](../src/inference_lab/metrics.py#L133-L136), so the error may surface unstructured instead of as `INVALID_MEASUREMENT`.
+1. **Median rounding hid an unstable spread.**
+   - *Reproduction (deterministic synthetic inputs; exact `Fraction` arithmetic as the reference; no files changed):* two trials of constant 10 ms and a third with 25 samples of `11.0` and 25 of `math.nextafter(11.0, math.inf)`. The exact spread is 10% plus about 8.9e-15, so the run is `unstable`; the code reported `10.0` and flagged it `stable`.
+   - *Cause:* `np.median` averaged the two middle samples in float64 and rounded the half-ulp excess away; the float subtraction and division then gave exactly `10.0`, which the strict `> 10.0` test does not flag.
+   - *Remediation:* trial medians, spread and the threshold comparison use exact `Fraction` arithmetic. The reported `trial_median_ms` and `trial_median_spread_pct` are the correctly rounded floats of the exact values, so the result schema is unchanged. `stability_flag` also accepts a `Fraction`.
+2. **Oversized integer samples escaped as `OverflowError`.**
+   - *Reproduction:* `10**400` and `-(10**400)` raised a raw `OverflowError` from both `validate_samples` and `compute_metrics`; `10**308` was accepted as a control.
+   - *Cause:* the `int` type check accepts unbounded ints, and `math.isfinite` in `validate_samples` raises `OverflowError` outside any `try`.
+   - *Remediation:* `validate_samples` rejects any int that cannot convert to a finite float64 as `INVALID_MEASUREMENT`. The message gives the bit length and never uses `repr`, which raises `ValueError` for ints over 4300 digits. `compute_metrics` is covered through its existing call to the shared validator.
+3. **Regression coverage (18 new tests in `tests/test_metrics.py`):**
+   - Table-driven boundary cases checked against an independent `Fraction` oracle: exactly 10, one ulp above and below, half-ulp medians above and below, and an equal middle pair.
+   - The original reproduction, with reported spread `10.000000000000009`.
+   - Sub-resolution cases where the exact spread is above or below 10 but its rounded float is exactly `10.0`.
+   - Oversized ints (`10**400`, `-(10**400)`, `2**1024`, `±10**5000`) through the validator and through `compute_metrics`, with bounded message length.
+   - A valid `10**308` sample still accepted; the `Fraction` form of `stability_flag`; exact odd and even medians.
+4. **Remaining limitations:**
+   - The reported `trial_median_spread_pct` is a rounded float, so it can read `10.0` while the flag is `unstable`. The flag follows the exact value; this is documented in the `metrics.py` docstring and no schema field was added.
+   - `trial_median_ms` can differ by up to 1 ulp from the earlier `np.median` value in rare cases; no existing test changed.
+   - Ints that convert to float64 inexactly (for example `2**53 + 1`) are still accepted and rounded; this is unchanged valid-input behavior.
+   - Percentiles, min/max and throughput remain float64 calculations.
+   - No GPU or real-model run was part of this work.
+5. **Procedural notes:** a mistaken background shell command (a malformed heredoc) was stopped by task ID and had no effect; the working tree contained only the three approved files. A pytest collection error in the new tests (huge ints used as test IDs) was found and fixed before validation.
 
 ## Verification
 
 - **Run on 2026-12-16** (Step 9 working tree before commit, via `scripts/validate.ps1`, process-level RemoteSigned):
   - `quick`: exit 0; Ruff check passed; 599 passed, 9 deselected.
   - `standard`: exit 0; Ruff check and format check passed; 599 passed, 9 skipped.
-- The suite has 608 tests: the 604 that existed at `ccdf814` plus 4 validation infrastructure regression tests (`tests/test_validation_infrastructure.py`).
+- **Run on 2026-12-17** (M2.2 remediation working tree before commit, `scripts/validate.ps1 -Mode standard`, process-level RemoteSigned, after `ruff format`): exit 0; Ruff check and format check passed; 617 passed, 9 skipped (the opt-in model and GPU integration tests). Two earlier targeted runs of `tests/test_metrics.py` and `tests/test_timing.py` passed (152).
+- **Historical, at Step 9:** the suite had 608 tests: the 604 that existed at `ccdf814` plus 4 validation infrastructure regression tests (`tests/test_validation_infrastructure.py`). **Current suite:** 626 tests (617 passed + 9 skipped), after 18 M2.2 regression tests.
 - Markers: `integration` (9 tests), `gpu` (3), `slow` (2). Real-model tests remain opt-in (`INFERENCE_LAB_RUN_MODEL_INTEGRATION=1`) and cache-only.
 - `tests/conftest.py` establishes Hugging Face offline mode before `huggingface_hub` is imported and refuses to run otherwise. The socket block covers `socket.connect` only; it is not a general network sandbox.
 - **No GPU acceptance claim.** Hardware mode was not run against the real model or GPU; its failure paths were checked with stub tests only.
@@ -92,7 +112,8 @@ See [AGENTS.md](../AGENTS.md). Default roles: Claude Code implements, Codex revi
     - At the Step 14 closeout, Manual mode could not be confirmed. The owner explicitly waived that precondition for staging, commit and push of `614d887`; all four content-bound checks passed. The waiver postdates the text of the Step 14 entry.
     - During Step 15 planning, Claude invoked a web-fetch subagent (~124k tokens) without owner authorization, contrary to AGENTS.md. The `Agent` Deny rule was subsequently approved and added.
   - *Application authorization:* unchanged. Step 15 authorizes no application implementation, M2.2 remediation or M2.3 work.
-- **Requires separate owner approval:** reproduction and remediation of the M2.2 findings; implementation of M2.3 and anything later.
+- **M2.2 remediation (2026-12-17):** reproduction was authorized first; the remediation plan was then approved with refinements (exact rational stability calculation, safe oversized-int validation, deterministic table-driven tests). Implementation and `standard` validation followed (see Verification), and the owner accepted the results and decided not to request another independent review. The remediation is included in the M2.2 remediation closeout commit. Outstanding GPU acceptance criteria are unchanged.
+- **Requires separate owner approval:** implementation of M2.3 and anything later. M2.3 remains **not authorized**.
 - No automatic commits, pushes, delegation or review loops.
 - Step 7 (shared agent instructions) and Step 8 (persistent project context) are accepted by the owner.
 
