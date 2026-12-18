@@ -1,7 +1,8 @@
 """Forward-pass timing component.
 
-Implements ``docs/BENCHMARK_PROTOCOL.md`` section 3, steps 4, 6 and 7 (input
-preparation, warm-up, timed trials) and the sample validation of step 8. Metrics,
+Implements ``docs/BENCHMARK_PROTOCOL.md`` section 3, steps 6 and 7 (warm-up,
+timed trials) and the sample validation of step 8. Input preparation (step 4) lives
+in ``inputs.py``. Metrics,
 the memory profile, environment metadata and orchestration live elsewhere (M2.2+).
 
 Timing mechanism (methodology: synchronized host wall clock, not CUDA events):
@@ -26,41 +27,16 @@ from typing import Any
 
 import torch
 
-from inference_lab import models
+from inference_lab import inputs as input_prep
 from inference_lab.config import BenchmarkConfig
-from inference_lab.dataset import (
-    MEASURED_POSITIONS,
-    WARMUP_POSITIONS,
-    batch_indices,
-)
+from inference_lab.dataset import MEASURED_POSITIONS, WARMUP_POSITIONS
 from inference_lab.errors import ErrorCode, InferenceLabError
+from inference_lab.inputs import PreparedBatch, PreparedInputs
 from inference_lab.precision import PrecisionSettings, apply_fp32_baseline
-from inference_lab.tokenization import TokenizedFixture
 
-# Positions 0-9 (warm-up) and 10-59 (measured) are all assembled up front.
-PREPARED_POSITIONS = range(WARMUP_POSITIONS.start, MEASURED_POSITIONS.stop)
 NS_PER_MS = 1_000_000
 TIMING_MECHANISM_CPU = "perf_counter_ns"
 TIMING_MECHANISM_CUDA = "cuda_synchronized_perf_counter_ns"
-
-
-@dataclass(frozen=True, eq=False)
-class PreparedBatch:
-    """One batch, already sliced and placed on the target device."""
-
-    position: int
-    fixture_indices: list[int]
-    input_ids: torch.Tensor
-    attention_mask: torch.Tensor
-
-
-@dataclass(frozen=True, eq=False)
-class PreparedInputs:
-    """All 60 batches (positions 0-59) for one device and batch size."""
-
-    device: str
-    batch_size: int
-    batches: tuple[PreparedBatch, ...]
 
 
 @dataclass(frozen=True)
@@ -92,23 +68,12 @@ class TimingResult:
         return asdict(self)
 
 
-# --- thin seams (separate so tests can run without CUDA and with a fake clock) ----
-
-
-def _to_device(tensor: torch.Tensor, device: str) -> torch.Tensor:
-    return tensor.to(device)
-
-
-def _synchronize(device: str) -> None:
-    torch.cuda.synchronize(device)
+# --- thin seam (separate so tests can use a fake clock; the device seams live in
+# ``inputs.py``) ---------------------------------------------------------------------
 
 
 def _clock() -> int:
     return time.perf_counter_ns()
-
-
-def _model_device(model: Any) -> str:
-    return str(next(model.parameters()).device)
 
 
 # --- execution controls ------------------------------------------------------------
@@ -138,77 +103,6 @@ def apply_cpu_threads(config: BenchmarkConfig) -> ThreadSettings:
             {"requested": requested, "effective": effective},
         )
     return ThreadSettings(requested=requested, effective=effective)
-
-
-# --- input preparation (untimed) -----------------------------------------------------
-
-
-def prepare_inputs(
-    config: BenchmarkConfig, fixture: TokenizedFixture
-) -> PreparedInputs:
-    """Assemble batch positions 0-59 and place them on ``config.device``.
-
-    Uses ``batch_indices`` so CPU and CUDA configurations see identical fixture
-    indices in identical order. For CUDA the copies are synchronized before
-    returning so no transfer is still in flight when warm-up starts. Never
-    switches device: CUDA that is not available raises ``CUDA_UNAVAILABLE``.
-    """
-    if config.device != "cpu":
-        models.require_cuda_available(config.device)
-    expected = (len(fixture.input_ids), config.sequence_length)
-    if (
-        tuple(fixture.input_ids.shape) != expected
-        or tuple(fixture.attention_mask.shape) != expected
-    ):
-        raise InferenceLabError(
-            ErrorCode.CONFIG_INVALID,
-            f"Fixture tensors must have shape {expected}; got "
-            f"{tuple(fixture.input_ids.shape)} and {tuple(fixture.attention_mask.shape)}.",
-        )
-    batches = []
-    position = None
-    try:
-        for position in PREPARED_POSITIONS:
-            indices = batch_indices(config.batch_size, position)
-            batches.append(
-                PreparedBatch(
-                    position=position,
-                    fixture_indices=indices,
-                    input_ids=_to_device(fixture.input_ids[indices], config.device),
-                    attention_mask=_to_device(
-                        fixture.attention_mask[indices], config.device
-                    ),
-                )
-            )
-        position = None  # all transfers done; only the final synchronize remains
-        if config.device != "cpu":
-            _synchronize(config.device)
-    except RuntimeError as exc:
-        if config.device == "cpu":
-            raise
-        stage = (
-            f"transferring batch position {position}"
-            if position is not None
-            else "the final synchronization"
-        )
-        details = {
-            "device": config.device,
-            "batch_size": config.batch_size,
-            "stage": stage,
-            "batches_prepared": len(batches),
-        }
-        if isinstance(exc, torch.cuda.OutOfMemoryError):
-            raise InferenceLabError(
-                ErrorCode.CUDA_OOM,
-                f"Out of GPU memory while preparing inputs ({stage}): {exc}",
-                details,
-            ) from None
-        raise InferenceLabError(
-            ErrorCode.CUDA_RUNTIME_ERROR,
-            f"CUDA error while preparing inputs ({stage}): {exc}",
-            details,
-        ) from None
-    return PreparedInputs(config.device, config.batch_size, tuple(batches))
 
 
 # --- sample validation ------------------------------------------------------------------
@@ -276,7 +170,7 @@ def _warmup(model: Any, inputs: PreparedInputs, cuda: bool) -> None:
         batch = inputs.batches[position]
         model(input_ids=batch.input_ids, attention_mask=batch.attention_mask)
     if cuda:
-        _synchronize(inputs.device)
+        input_prep.synchronize(inputs.device)
 
 
 def _trial_cpu(model: Any, batches: tuple[PreparedBatch, ...]) -> list[float]:
@@ -295,7 +189,7 @@ def _trial_cuda(
     model: Any, batches: tuple[PreparedBatch, ...], device: str
 ) -> list[float]:
     clock = _clock
-    synchronize = _synchronize
+    synchronize = input_prep.synchronize
     elapsed = []
     for batch in batches:
         input_ids, attention_mask = batch.input_ids, batch.attention_mask
@@ -326,35 +220,6 @@ def _run_trial(model: Any, inputs: PreparedInputs, cuda: bool) -> list[float]:
 # --- public entry point ---------------------------------------------------------------------
 
 
-def _check_inputs(config: BenchmarkConfig, model: Any, inputs: PreparedInputs) -> None:
-    def invalid(message: str) -> InferenceLabError:
-        return InferenceLabError(ErrorCode.CONFIG_INVALID, message)
-
-    if config.device != "cpu":
-        models.require_cuda_available(config.device)
-    if inputs.device != config.device:
-        raise invalid(
-            f"Inputs were prepared for {inputs.device!r} but the config requests "
-            f"{config.device!r}."
-        )
-    if inputs.batch_size != config.batch_size:
-        raise invalid(
-            f"Inputs were prepared for batch size {inputs.batch_size} but the config "
-            f"requests {config.batch_size}."
-        )
-    if [b.position for b in inputs.batches] != list(PREPARED_POSITIONS):
-        raise invalid(
-            f"Inputs must hold exactly batch positions 0-{PREPARED_POSITIONS.stop - 1}."
-        )
-    if model.training:
-        raise invalid("The model must be in evaluation mode.")
-    model_device = _model_device(model)
-    if model_device != config.device:
-        raise invalid(
-            f"The model is on {model_device!r} but the config requests {config.device!r}."
-        )
-
-
 def run_timing(
     config: BenchmarkConfig, model: Any, inputs: PreparedInputs
 ) -> TimingResult:
@@ -365,7 +230,7 @@ def run_timing(
     and the CPU thread count first. Any failure raises and no partial result is
     returned; samples are never retried or discarded.
     """
-    _check_inputs(config, model, inputs)
+    input_prep.check_inputs(config, model, inputs)
     precision_settings = apply_fp32_baseline()
     thread_settings = apply_cpu_threads(config)
     cuda = config.device != "cpu"

@@ -17,6 +17,7 @@ import statistics
 
 import pytest
 
+from inference_lab import inputs as input_prep
 from inference_lab import models, timing
 from inference_lab.config import BenchmarkConfig
 from inference_lab.manifest import verify_fixture
@@ -73,7 +74,7 @@ def test_real_cpu_timing_smoke_batch_4():
     tokenizer, tokenizer_meta = models.load_tokenizer(config)
     fixture = verify_fixture(tokenizer, tokenizer_meta)  # before any execution
 
-    inputs = timing.prepare_inputs(config, fixture)
+    inputs = input_prep.prepare_inputs(config, fixture)
     result = timing.run_timing(config, model, inputs)
     summarize(result)
     check_structure(result, "cpu")
@@ -98,7 +99,7 @@ def test_real_cuda_timing_smoke_batch_4():
         f"max_abs_diff={parity.max_abs_diff:.3e}"
     )
 
-    inputs = timing.prepare_inputs(config, fixture)
+    inputs = input_prep.prepare_inputs(config, fixture)
     result = timing.run_timing(config, model, inputs)
     summarize(result)
     check_structure(result, "cuda:0")

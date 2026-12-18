@@ -12,6 +12,7 @@ import pytest
 import torch
 from torch import nn
 
+from inference_lab import inputs as input_prep
 from inference_lab import models, timing
 from inference_lab.config import BenchmarkConfig
 from inference_lab.dataset import batch_indices
@@ -85,9 +86,9 @@ def env(monkeypatch, events):
         return state["now"]
 
     monkeypatch.setattr(timing, "_clock", clock)
-    monkeypatch.setattr(timing, "_synchronize", lambda d: events.append(f"sync:{d}"))
+    monkeypatch.setattr(input_prep, "synchronize", lambda d: events.append(f"sync:{d}"))
     monkeypatch.setattr(
-        timing, "_to_device", lambda t, d: (events.append(f"transfer:{d}"), t)[1]
+        input_prep, "to_device", lambda t, d: (events.append(f"transfer:{d}"), t)[1]
     )
     monkeypatch.setattr(models, "require_cuda_available", lambda device="cuda:0": None)
     monkeypatch.setattr(timing, "apply_fp32_baseline", lambda: BASELINE)
@@ -99,7 +100,7 @@ def env(monkeypatch, events):
 @pytest.fixture(autouse=True)
 def fake_model_device(monkeypatch):
     """The fake model lives on the CPU but reports the device it pretends to be on."""
-    monkeypatch.setattr(timing, "_model_device", lambda m: m.fake_device)
+    monkeypatch.setattr(input_prep, "model_device", lambda m: m.fake_device)
 
 
 def new_model(events, device="cpu", **kwargs):
@@ -112,7 +113,7 @@ def new_model(events, device="cpu", **kwargs):
 
 
 def test_prepares_exactly_60_positions_in_order(env):
-    inputs = timing.prepare_inputs(cfg(), make_fixture())
+    inputs = input_prep.prepare_inputs(cfg(), make_fixture())
     assert [b.position for b in inputs.batches] == list(range(60))
     assert inputs.device == "cpu"
     assert inputs.batch_size == 4
@@ -120,7 +121,7 @@ def test_prepares_exactly_60_positions_in_order(env):
 
 @pytest.mark.parametrize("batch_size", [1, 4, 8, 16, 32])
 def test_fixture_indices_match_batch_indices_and_shape(env, batch_size):
-    inputs = timing.prepare_inputs(cfg(batch_size=batch_size), make_fixture())
+    inputs = input_prep.prepare_inputs(cfg(batch_size=batch_size), make_fixture())
     for b in inputs.batches:
         expected = batch_indices(batch_size, b.position)
         assert b.fixture_indices == expected
@@ -130,13 +131,13 @@ def test_fixture_indices_match_batch_indices_and_shape(env, batch_size):
 
 
 def test_batch_size_32_wraps_around_the_fixture(env):
-    inputs = timing.prepare_inputs(cfg(batch_size=32), make_fixture())
+    inputs = input_prep.prepare_inputs(cfg(batch_size=32), make_fixture())
     assert inputs.batches[59].fixture_indices[-1] == (59 * 32 + 31) % 512
 
 
 def test_cpu_and_cuda_preparation_use_identical_indices(env):
-    cpu = timing.prepare_inputs(cfg("cpu"), make_fixture())
-    cuda = timing.prepare_inputs(cfg("cuda:0"), make_fixture())
+    cpu = input_prep.prepare_inputs(cfg("cpu"), make_fixture())
+    cuda = input_prep.prepare_inputs(cfg("cuda:0"), make_fixture())
     assert [b.fixture_indices for b in cpu.batches] == [
         b.fixture_indices for b in cuda.batches
     ]
@@ -144,14 +145,14 @@ def test_cpu_and_cuda_preparation_use_identical_indices(env):
 
 
 def test_cuda_preparation_transfers_each_tensor_then_synchronizes(env, events):
-    timing.prepare_inputs(cfg("cuda:0"), make_fixture())
+    input_prep.prepare_inputs(cfg("cuda:0"), make_fixture())
     assert events.count("transfer:cuda:0") == 120  # ids + mask for 60 positions
     assert events[-1] == "sync:cuda:0"
     assert events.count("sync:cuda:0") == 1
 
 
 def test_cpu_preparation_never_synchronizes(env, events):
-    timing.prepare_inputs(cfg("cpu"), make_fixture())
+    input_prep.prepare_inputs(cfg("cpu"), make_fixture())
     assert not [e for e in events if e.startswith("sync")]
 
 
@@ -161,7 +162,7 @@ def test_cuda_preparation_without_cuda_raises_and_does_not_fall_back(env, monkey
 
     monkeypatch.setattr(models, "require_cuda_available", unavailable)
     with pytest.raises(InferenceLabError) as err:
-        timing.prepare_inputs(cfg("cuda:0"), make_fixture())
+        input_prep.prepare_inputs(cfg("cuda:0"), make_fixture())
     assert err.value.code is ErrorCode.CUDA_UNAVAILABLE
 
 
@@ -179,9 +180,9 @@ def failing_transfer(error, fail_on_call):
 
 def test_transfer_oom_maps_to_cuda_oom_with_context(env, monkeypatch):
     transfer, calls = failing_transfer(torch.cuda.OutOfMemoryError("oom"), 7)
-    monkeypatch.setattr(timing, "_to_device", transfer)
+    monkeypatch.setattr(input_prep, "to_device", transfer)
     with pytest.raises(InferenceLabError) as err:
-        timing.prepare_inputs(cfg("cuda:0", batch_size=8), make_fixture())
+        input_prep.prepare_inputs(cfg("cuda:0", batch_size=8), make_fixture())
     assert err.value.code is ErrorCode.CUDA_OOM
     assert "oom" in str(err.value)
     # call 7 is the input_ids of the 4th batch (position 3); 3 batches were complete
@@ -194,9 +195,9 @@ def test_transfer_oom_maps_to_cuda_oom_with_context(env, monkeypatch):
 
 def test_transfer_runtime_error_maps_to_cuda_runtime_error(env, monkeypatch):
     transfer, _ = failing_transfer(RuntimeError("illegal memory access"), 2)
-    monkeypatch.setattr(timing, "_to_device", transfer)
+    monkeypatch.setattr(input_prep, "to_device", transfer)
     with pytest.raises(InferenceLabError) as err:
-        timing.prepare_inputs(cfg("cuda:0"), make_fixture())
+        input_prep.prepare_inputs(cfg("cuda:0"), make_fixture())
     assert err.value.code is ErrorCode.CUDA_RUNTIME_ERROR
     assert "illegal memory access" in str(err.value)
     assert err.value.details["stage"] == "transferring batch position 0"
@@ -213,9 +214,9 @@ def test_final_synchronize_failure_is_translated(env, monkeypatch, error, code):
     def broken_sync(device):
         raise error
 
-    monkeypatch.setattr(timing, "_synchronize", broken_sync)
+    monkeypatch.setattr(input_prep, "synchronize", broken_sync)
     with pytest.raises(InferenceLabError) as err:
-        timing.prepare_inputs(cfg("cuda:0"), make_fixture())
+        input_prep.prepare_inputs(cfg("cuda:0"), make_fixture())
     assert err.value.code is code
     assert err.value.details["stage"] == "the final synchronization"
     assert err.value.details["batches_prepared"] == 60
@@ -229,18 +230,18 @@ def test_cuda_unavailable_is_not_masked_by_the_new_translation(env, monkeypatch)
         raise AssertionError("no transfer or sync may be attempted")
 
     monkeypatch.setattr(models, "require_cuda_available", unavailable)
-    monkeypatch.setattr(timing, "_to_device", forbidden)
-    monkeypatch.setattr(timing, "_synchronize", forbidden)
+    monkeypatch.setattr(input_prep, "to_device", forbidden)
+    monkeypatch.setattr(input_prep, "synchronize", forbidden)
     with pytest.raises(InferenceLabError) as err:
-        timing.prepare_inputs(cfg("cuda:0"), make_fixture())
+        input_prep.prepare_inputs(cfg("cuda:0"), make_fixture())
     assert err.value.code is ErrorCode.CUDA_UNAVAILABLE
 
 
 def test_cpu_preparation_errors_are_not_relabelled_as_cuda(env, monkeypatch):
     transfer, _ = failing_transfer(RuntimeError("cpu problem"), 1)
-    monkeypatch.setattr(timing, "_to_device", transfer)
+    monkeypatch.setattr(input_prep, "to_device", transfer)
     with pytest.raises(RuntimeError, match="cpu problem"):
-        timing.prepare_inputs(cfg("cpu"), make_fixture())
+        input_prep.prepare_inputs(cfg("cpu"), make_fixture())
 
 
 def test_rejects_fixture_with_wrong_shape(env):
@@ -249,7 +250,7 @@ def test_rejects_fixture_with_wrong_shape(env):
         attention_mask=torch.zeros(512, 64, dtype=torch.int64),
     )
     with pytest.raises(InferenceLabError) as err:
-        timing.prepare_inputs(cfg(), bad)
+        input_prep.prepare_inputs(cfg(), bad)
     assert err.value.code is ErrorCode.CONFIG_INVALID
 
 
@@ -258,7 +259,7 @@ def test_rejects_fixture_with_wrong_shape(env):
 
 def test_all_preparation_happens_before_any_timing(env, events):
     config = cfg("cuda:0")
-    inputs = timing.prepare_inputs(config, make_fixture())
+    inputs = input_prep.prepare_inputs(config, make_fixture())
     prep_events = len(events)
     model = new_model(events, "cuda:0")
     timing.run_timing(config, model, inputs)
@@ -267,18 +268,18 @@ def test_all_preparation_happens_before_any_timing(env, events):
 
 
 def test_run_timing_never_transfers_or_slices(env, monkeypatch, events):
-    inputs = timing.prepare_inputs(cfg(), make_fixture())
+    inputs = input_prep.prepare_inputs(cfg(), make_fixture())
 
     def forbidden(*a, **k):
         raise AssertionError("must not be called during run_timing")
 
-    monkeypatch.setattr(timing, "_to_device", forbidden)
-    monkeypatch.setattr(timing, "batch_indices", forbidden)
+    monkeypatch.setattr(input_prep, "to_device", forbidden)
+    monkeypatch.setattr(input_prep, "batch_indices", forbidden)
     timing.run_timing(cfg(), new_model(events), inputs)
 
 
 def test_exactly_10_warmups_then_150_timed_forwards(env, events):
-    inputs = timing.prepare_inputs(cfg(), make_fixture())
+    inputs = input_prep.prepare_inputs(cfg(), make_fixture())
     model = new_model(events)
     result = timing.run_timing(cfg(), model, inputs)
     assert model.calls == 10 + 3 * 50
@@ -290,14 +291,14 @@ def test_exactly_10_warmups_then_150_timed_forwards(env, events):
 
 
 def test_50_samples_in_each_of_3_trials(env, events):
-    inputs = timing.prepare_inputs(cfg(), make_fixture())
+    inputs = input_prep.prepare_inputs(cfg(), make_fixture())
     result = timing.run_timing(cfg(), new_model(events), inputs)
     assert len(result.latency_samples_ms) == 3
     assert all(len(trial) == 50 for trial in result.latency_samples_ms)
 
 
 def test_every_trial_replays_positions_10_to_59_in_order(env, events):
-    inputs = timing.prepare_inputs(cfg(), make_fixture())
+    inputs = input_prep.prepare_inputs(cfg(), make_fixture())
     model = new_model(events)
     result = timing.run_timing(cfg(), model, inputs)
     expected = [batch_indices(4, p) for p in range(10, 60)]
@@ -310,7 +311,7 @@ def test_every_trial_replays_positions_10_to_59_in_order(env, events):
 
 def test_nanoseconds_convert_to_milliseconds(env, events):
     env["step_ns"] = 2_500_000  # every clock reading advances 2.5 ms => 2.5 ms/forward
-    inputs = timing.prepare_inputs(cfg(), make_fixture())
+    inputs = input_prep.prepare_inputs(cfg(), make_fixture())
     result = timing.run_timing(cfg(), new_model(events), inputs)
     assert all(s == 2.5 for trial in result.latency_samples_ms for s in trial)
 
@@ -324,7 +325,7 @@ def test_conversion_is_end_minus_start_divided_by_a_million(env, events, monkeyp
         return values[-1]
 
     monkeypatch.setattr(timing, "_clock", clock)
-    inputs = timing.prepare_inputs(cfg(), make_fixture())
+    inputs = input_prep.prepare_inputs(cfg(), make_fixture())
     result = timing.run_timing(cfg(), new_model(events), inputs)
     assert result.latency_samples_ms[0][0] == (values[1] - values[0]) / 1_000_000
 
@@ -338,7 +339,7 @@ def trial_events(events):
 
 
 def test_cpu_event_order_is_clock_forward_clock(env, events):
-    inputs = timing.prepare_inputs(cfg(), make_fixture())
+    inputs = input_prep.prepare_inputs(cfg(), make_fixture())
     timing.run_timing(cfg(), new_model(events), inputs)
     timed = trial_events(events)
     assert timed == ["clock", "forward", "clock"] * 150
@@ -346,7 +347,7 @@ def test_cpu_event_order_is_clock_forward_clock(env, events):
 
 def test_cuda_event_order_is_sync_clock_forward_sync_clock(env, events):
     config = cfg("cuda:0")
-    inputs = timing.prepare_inputs(config, make_fixture())
+    inputs = input_prep.prepare_inputs(config, make_fixture())
     del events[:]
     timing.run_timing(config, new_model(events, "cuda:0"), inputs)
     warmup, rest = events[:11], events[11:]
@@ -355,7 +356,7 @@ def test_cuda_event_order_is_sync_clock_forward_sync_clock(env, events):
 
 
 def test_cpu_path_never_synchronizes_cuda(env, events):
-    inputs = timing.prepare_inputs(cfg(), make_fixture())
+    inputs = input_prep.prepare_inputs(cfg(), make_fixture())
     timing.run_timing(cfg(), new_model(events), inputs)
     assert not [e for e in events if e.startswith("sync")]
 
@@ -364,7 +365,7 @@ def test_cpu_path_never_synchronizes_cuda(env, events):
 
 
 def test_every_forward_runs_under_inference_mode(env, events):
-    inputs = timing.prepare_inputs(cfg(), make_fixture())
+    inputs = input_prep.prepare_inputs(cfg(), make_fixture())
     model = new_model(events)
     timing.run_timing(cfg(), model, inputs)
     assert model.inference_flags == [True] * 160
@@ -377,7 +378,7 @@ def test_gc_is_disabled_for_timed_forwards_and_collected_before_each_trial(
     collects = []
     monkeypatch.setattr(gc, "collect", lambda *a: collects.append(len(events)) or 0)
     assert gc.isenabled()
-    inputs = timing.prepare_inputs(cfg(), make_fixture())
+    inputs = input_prep.prepare_inputs(cfg(), make_fixture())
     model = new_model(events)
     timing.run_timing(cfg(), model, inputs)
     assert len(collects) == 3
@@ -390,7 +391,7 @@ def test_gc_is_disabled_for_timed_forwards_and_collected_before_each_trial(
 
 
 def test_gc_left_disabled_if_it_was_disabled_before(env, events):
-    inputs = timing.prepare_inputs(cfg(), make_fixture())
+    inputs = input_prep.prepare_inputs(cfg(), make_fixture())
     gc.disable()
     try:
         timing.run_timing(cfg(), new_model(events), inputs)
@@ -400,7 +401,7 @@ def test_gc_left_disabled_if_it_was_disabled_before(env, events):
 
 
 def test_gc_restored_when_a_forward_raises(env, events):
-    inputs = timing.prepare_inputs(cfg(), make_fixture())
+    inputs = input_prep.prepare_inputs(cfg(), make_fixture())
     model = new_model(events, fail_on_call=10 + 25)  # mid first trial
     assert gc.isenabled()
     with pytest.raises(InferenceLabError):
@@ -409,7 +410,7 @@ def test_gc_restored_when_a_forward_raises(env, events):
 
 
 def test_gc_stays_disabled_after_failure_if_it_started_disabled(env, events):
-    inputs = timing.prepare_inputs(cfg(), make_fixture())
+    inputs = input_prep.prepare_inputs(cfg(), make_fixture())
     model = new_model(events, fail_on_call=20)
     gc.disable()
     try:
@@ -457,7 +458,7 @@ def test_rejects_non_numeric_samples():
 @pytest.mark.parametrize("step_ns", [0, -1_000_000])
 def test_run_timing_rejects_zero_or_negative_elapsed_time(env, events, step_ns):
     env["step_ns"] = step_ns
-    inputs = timing.prepare_inputs(cfg(), make_fixture())
+    inputs = input_prep.prepare_inputs(cfg(), make_fixture())
     with pytest.raises(InferenceLabError) as err:
         timing.run_timing(cfg(), new_model(events), inputs)
     assert err.value.code is ErrorCode.INVALID_MEASUREMENT
@@ -467,7 +468,7 @@ def test_run_timing_rejects_zero_or_negative_elapsed_time(env, events, step_ns):
 
 
 def test_forward_failure_gives_no_partial_result_and_is_not_retried(env, events):
-    inputs = timing.prepare_inputs(cfg(), make_fixture())
+    inputs = input_prep.prepare_inputs(cfg(), make_fixture())
     model = new_model(events, fail_on_call=10 + 50 + 3)  # inside trial 2
     with pytest.raises(InferenceLabError) as err:
         timing.run_timing(cfg(), model, inputs)
@@ -477,7 +478,7 @@ def test_forward_failure_gives_no_partial_result_and_is_not_retried(env, events)
 
 def test_cuda_runtime_error_maps_to_cuda_runtime_error(env, events):
     config = cfg("cuda:0")
-    inputs = timing.prepare_inputs(config, make_fixture())
+    inputs = input_prep.prepare_inputs(config, make_fixture())
     model = new_model(events, "cuda:0", fail_on_call=15)
     with pytest.raises(InferenceLabError) as err:
         timing.run_timing(config, model, inputs)
@@ -486,7 +487,7 @@ def test_cuda_runtime_error_maps_to_cuda_runtime_error(env, events):
 
 def test_cuda_out_of_memory_maps_to_cuda_oom(env, events):
     config = cfg("cuda:0")
-    inputs = timing.prepare_inputs(config, make_fixture())
+    inputs = input_prep.prepare_inputs(config, make_fixture())
     model = new_model(
         events, "cuda:0", fail_on_call=3, error=torch.cuda.OutOfMemoryError("oom")
     )
@@ -496,7 +497,7 @@ def test_cuda_out_of_memory_maps_to_cuda_oom(env, events):
 
 
 def test_failure_during_warmup_is_reported(env, events):
-    inputs = timing.prepare_inputs(cfg(), make_fixture())
+    inputs = input_prep.prepare_inputs(cfg(), make_fixture())
     with pytest.raises(InferenceLabError):
         timing.run_timing(cfg(), new_model(events, fail_on_call=4), inputs)
 
@@ -506,7 +507,7 @@ def test_failure_during_warmup_is_reported(env, events):
 
 def test_rejects_model_on_wrong_device_without_switching(env, events):
     config = cfg("cuda:0")
-    inputs = timing.prepare_inputs(config, make_fixture())
+    inputs = input_prep.prepare_inputs(config, make_fixture())
     model = new_model(events, "cpu")
     with pytest.raises(InferenceLabError) as err:
         timing.run_timing(config, model, inputs)
@@ -515,7 +516,7 @@ def test_rejects_model_on_wrong_device_without_switching(env, events):
 
 
 def test_rejects_training_mode_model(env, events):
-    inputs = timing.prepare_inputs(cfg(), make_fixture())
+    inputs = input_prep.prepare_inputs(cfg(), make_fixture())
     model = new_model(events).train()
     with pytest.raises(InferenceLabError) as err:
         timing.run_timing(cfg(), model, inputs)
@@ -523,7 +524,7 @@ def test_rejects_training_mode_model(env, events):
 
 
 def test_rejects_inputs_prepared_for_another_device_or_batch_size(env, events):
-    cpu_inputs = timing.prepare_inputs(cfg("cpu"), make_fixture())
+    cpu_inputs = input_prep.prepare_inputs(cfg("cpu"), make_fixture())
     with pytest.raises(InferenceLabError):
         timing.run_timing(cfg("cuda:0"), new_model(events, "cuda:0"), cpu_inputs)
     with pytest.raises(InferenceLabError):
@@ -531,8 +532,8 @@ def test_rejects_inputs_prepared_for_another_device_or_batch_size(env, events):
 
 
 def test_rejects_incomplete_prepared_inputs(env, events):
-    inputs = timing.prepare_inputs(cfg(), make_fixture())
-    short = timing.PreparedInputs("cpu", 4, inputs.batches[:59])
+    inputs = input_prep.prepare_inputs(cfg(), make_fixture())
+    short = input_prep.PreparedInputs("cpu", 4, inputs.batches[:59])
     with pytest.raises(InferenceLabError) as err:
         timing.run_timing(cfg(), new_model(events), short)
     assert err.value.code is ErrorCode.CONFIG_INVALID
@@ -540,7 +541,7 @@ def test_rejects_incomplete_prepared_inputs(env, events):
 
 def test_cuda_config_without_cuda_fails_with_cuda_unavailable(env, events, monkeypatch):
     config = cfg("cuda:0")
-    inputs = timing.prepare_inputs(config, make_fixture())
+    inputs = input_prep.prepare_inputs(config, make_fixture())
 
     def unavailable(device="cuda:0"):
         raise InferenceLabError(ErrorCode.CUDA_UNAVAILABLE, "no cuda")
@@ -585,7 +586,7 @@ def test_threads_applied_before_measured_work_for_cpu_and_cuda(
     env, events, monkeypatch, device
 ):
     config = cfg(device, cpu_threads=7)
-    inputs = timing.prepare_inputs(config, make_fixture())
+    inputs = input_prep.prepare_inputs(config, make_fixture())
     monkeypatch.setattr(
         torch,
         "set_num_threads",
@@ -603,7 +604,7 @@ def test_threads_applied_before_measured_work_for_cpu_and_cuda(
 
 
 def test_result_is_json_serializable_and_labelled(env, events):
-    inputs = timing.prepare_inputs(cfg(), make_fixture())
+    inputs = input_prep.prepare_inputs(cfg(), make_fixture())
     result = timing.run_timing(cfg(), new_model(events), inputs)
     data = json.loads(json.dumps(result.to_dict()))
     assert data["timing_mechanism"] == "perf_counter_ns"
@@ -615,7 +616,7 @@ def test_result_is_json_serializable_and_labelled(env, events):
 
 def test_cuda_result_names_the_synchronized_mechanism(env, events):
     config = cfg("cuda:0")
-    inputs = timing.prepare_inputs(config, make_fixture())
+    inputs = input_prep.prepare_inputs(config, make_fixture())
     result = timing.run_timing(config, new_model(events, "cuda:0"), inputs)
     assert result.timing_mechanism == "cuda_synchronized_perf_counter_ns"
     assert result.device == "cuda:0"

@@ -2,7 +2,7 @@
 
 Source of truth for current progress and authorization. Requirements live in the other `docs/` files; operating rules live in [AGENTS.md](../AGENTS.md).
 
-**Last updated:** 2026-12-18, against the M2.3 documentation amendment (Step 16), based on `4b95447`.
+**Last updated:** 2026-12-18, at the M2.3 closeout (Step 17), based on `c5c10b1`.
 
 ## Project state
 
@@ -14,7 +14,7 @@ Current milestone: **M2 — Measurement engine, metrics, profiling and headless 
 | M1 — config, fixture, model loading, parity | Implemented, committed | `b95cf5c`, `e9d436b`, `a71ef2a`, `255bf5d` |
 | M2.1 — CPU/CUDA timing component | Implemented, committed | `51c9cf0` |
 | M2.2 — metrics and stability | Implemented; both independent review findings reproduced, remediated, validated and accepted by the owner. Remediation not independently re-reviewed | `b9ef79c` (implementation); remediation included in the M2.2 remediation closeout commit |
-| M2.3 — memory and hardware profiling | Scope approved by the owner (Step 16). **Authorized for implementation only after the owner approves the `/develop` implementation plan.** GPU and hardware runs need separate authorization | — |
+| M2.3 — memory and hardware profiling | Implemented, validated, independently reviewed once, both findings remediated (remediation not re-reviewed) and **accepted by the owner** (Step 17). Two owner-approved hardware-mode runs passed; this is not complete M2 GPU acceptance | Implementation included in the M2.3 closeout commit; scope documentation in `c5c10b1` |
 | M2.4 — integrated headless benchmark | Future | — |
 | M3–M5 | Future | — |
 
@@ -52,10 +52,13 @@ Two static findings from the independent Codex review of `b9ef79c`, both Medium.
   - `quick`: exit 0; Ruff check passed; 599 passed, 9 deselected.
   - `standard`: exit 0; Ruff check and format check passed; 599 passed, 9 skipped.
 - **Run on 2026-12-17** (M2.2 remediation working tree before commit, `scripts/validate.ps1 -Mode standard`, process-level RemoteSigned, after `ruff format`): exit 0; Ruff check and format check passed; 617 passed, 9 skipped (the opt-in model and GPU integration tests). Two earlier targeted runs of `tests/test_metrics.py` and `tests/test_timing.py` passed (152).
-- **Historical, at Step 9:** the suite had 608 tests: the 604 that existed at `ccdf814` plus 4 validation infrastructure regression tests (`tests/test_validation_infrastructure.py`). **Current suite:** 626 tests (617 passed + 9 skipped), after 18 M2.2 regression tests.
-- Markers: `integration` (9 tests), `gpu` (3), `slow` (2). Real-model tests remain opt-in (`INFERENCE_LAB_RUN_MODEL_INTEGRATION=1`) and cache-only.
+- **Run on 2026-12-18** (M2.3 working tree on `c5c10b1`, before the closeout commit):
+  - `standard`, after the Codex remediation: exit 0; Ruff check and format check passed; 833 passed, 11 skipped (the opt-in integration tests). An earlier `standard` run failed with exit 3 ("819 selected, 818 reported") because two test IDs differed only by case; fixed with an explicit ID and rerun (808 passed, 11 skipped). The script was rerun after its output was truncated before `RESULT:`, which deviated from the skill's "run once".
+  - `hardware` (`-Mode hardware -AuthorizeHardware`), two owner-approved runs, one each before and after the remediation: both exit 0, `RESULT: PASSED (hardware)`, 11 passed, 0 skipped. All four required GPU tests passed in both: `test_cuda_placement_keeps_the_pinned_model`, `test_real_cpu_cuda_parity_batch_4_position_10`, `test_real_cuda_timing_smoke_batch_4` and `test_real_cuda_memory_profile_batch_4`. The script itself reports that this is not complete M2 GPU acceptance.
+- **Historical, at Step 9:** the suite had 608 tests: the 604 that existed at `ccdf814` plus 4 validation infrastructure regression tests (`tests/test_validation_infrastructure.py`). **Previous suite (M2.2):** 626 tests. **Current suite:** 844 tests (833 passed + 11 skipped); the test count is not an invariant, but all 626 earlier test IDs were confirmed still present before the M2.3 changes were validated.
+- Markers: `integration` (11 tests), `gpu` (4), `slow` (4). Real-model tests remain opt-in (`INFERENCE_LAB_RUN_MODEL_INTEGRATION=1`) and cache-only.
 - `tests/conftest.py` establishes Hugging Face offline mode before `huggingface_hub` is imported and refuses to run otherwise. The socket block covers `socket.connect` only; it is not a general network sandbox.
-- **No GPU acceptance claim.** Hardware mode was not run against the real model or GPU; its failure paths were checked with stub tests only.
+- **No complete M2 GPU acceptance claim.** Hardware mode ran on 2026-12-18 (two runs, above), so the four required GPU tests have been executed and passed on the reference machine. M2 GPU acceptance as a whole remains open (see the outstanding objective below).
 - **Outstanding M2 acceptance objective:** an explicit test demonstrating that synchronized CUDA timing is not merely dispatch timing (Protocol §9). No such test exists. A passing hardware-mode run would not by itself complete M2 GPU acceptance.
 
 ## Operating model
@@ -64,7 +67,7 @@ See [AGENTS.md](../AGENTS.md). Default roles: Claude Code implements, Codex revi
 
 ## Authorization and next action
 
-- **Currently authorized:** M2.3 implementation within the Step 16 scope, subject to the owner's approval of the `/develop` implementation plan. No other application implementation; M2.4 and later are not authorized.
+- **Currently authorized:** closeout of M2.3 as the owner approves each step (documentation, staging, commit, push). No application implementation; M2.4 and later are not authorized.
 - **Step 9 (automated validation):** implemented, validated as above and **accepted by the owner** on 2026-12-16, including both review corrections. One independent Codex review (static) was run on 2026-12-16; the owner accepted both findings:
   1. *P1, local Claude permission settings not excluded by a repository rule* (only a global Git ignore rule covered it). Remediated in `.gitignore`; verified that the repository rule matches and the file is neither tracked nor staged.
   2. *P2, hardware mode did not detect a required GPU test losing its `gpu` marker.* Reproduced with stub tests (exit 0), then remediated with an independent `-m gpu` collection check before the integration run. All 24 simulated checks pass, including each required marker removed, all removed, and uninterpretable collection output. No real hardware run. No second review.
@@ -125,7 +128,25 @@ See [AGENTS.md](../AGENTS.md). Default roles: Claude Code implements, Codex revi
   - *Approved implementation scope (subject to the `/develop` plan):* new `inputs.py`, `memory.py`, `hardware.py` and their tests; `timing.py` reduced; only the affected tests in `test_timing.py` and `test_timing_integration.py` retargeted; `scripts/validate.ps1`. No dependency, `pyproject.toml` or `uv.lock` change.
   - *Status of these decisions:* approved by the owner as documentation for the M2.3 documentation closeout and recorded by that closeout commit. No implementation, test or validation run, GPU or model run, or independent review has occurred.
   - *Open assumptions:* the `torch.cuda.memory.get_allocator_backend()` API, CUDA-API-free behavior of the cuDNN and SDPA getters and the psutil snapshot semantics are assumptions to be verified during implementation.
-- **Requires separate owner approval:** the M2.3 `/develop` implementation plan; GPU and hardware runs for M2.3; implementation of M2.4 and anything later. M2.4 remains **not authorized**.
+- **Step 17 (M2.3 implementation closeout, 2026-12-18):** M2.3 was implemented after the owner approved the `/develop` plan with clarifications, validated, independently reviewed once and remediated; the owner **accepted** the result. The implementation is included in the M2.3 closeout commit. Implemented per the Step 16 decisions (unchanged): `inputs.py` extracted from `timing.py` with no compatibility aliases; `memory.py` (memory profile, native-allocator check, exact integer validation with JSON-compatible diagnostics); `hardware.py` (hardware and environment snapshot with `null` for unavailable values); the required GPU test list in `scripts/validate.ps1` gained the CUDA memory test. No dependency, `pyproject.toml` or `uv.lock` change; methodology id `inferencelab-protocol-v0.2` unchanged.
+  - *Independent review:* one Codex working-tree review (session verified by the launcher; the launcher still labels its invocation path unverified). Two findings, both accepted by the owner, reproduced first with offline tests, then remediated:
+    - *P2 (`hardware.py`):* `powercfg` output was decoded as UTF-8, which could corrupt localized power-plan names. Remediation: raw bytes are captured and decoded strictly with the Windows OEM code page (ASCII always accepted; unknown code page, undecodable bytes or a replacement character yield a `null` plan name; the plan GUID is still recorded).
+    - *P3 (`test_memory_integration.py`):* the real memory tests failed with `MODEL_LOAD_FAILED` instead of skipping when the model cache was absent. Remediation: a cache-only guard skips only on a missing cache entry or required file and lets every other error propagate.
+    - The remediation was **not independently re-reviewed**.
+  - *Exploratory measurements, not protocol results:* the two integration tests (batch 4, `shared_process` isolation) printed real values on the reference machine: native allocator backend, a CUDA allocated baseline of 279,016,960 B and a peak reserved of 329,252,864 B (identical across the two hardware runs, so consistent but not independent), CUDA fields `null` on the CPU run, power plan "Balanced" and driver `621.40`. These are smoke-test readings. They are not finalized benchmark results, were not collected under the full protocol (trials, process isolation, repetition) and support no performance claim.
+  - *Limitations and unverified items:*
+    - Non-ASCII power-plan decoding is covered only by synthetic-byte tests using code pages chosen by the test author; behavior on a localized Windows is unverified. This machine's OEM code page is `cp437` and its plan name is ASCII. `power_source` is `null` here because `psutil` reports no battery on this desktop.
+    - The cache guard's skip path was verified with an empty process-scoped cache and offline guard tests, not in the hardware runs, where the cache was present.
+    - The `NO_CUDA_MEMORY_CACHING` truthy-value set in `memory.py` is an assumption about PyTorch's parsing.
+    - The outstanding M2 objective is unchanged: no explicit test shows that synchronized CUDA timing is not merely dispatch timing (Protocol §9). Two passing hardware-mode runs do not complete M2 GPU acceptance.
+    - CPU isolation is established by counting stubs (zero calls to the CUDA availability, enumeration, device-property and allocator APIs), plus a supplementary fresh-process check; it is not a proof for every PyTorch version.
+  - *Deferred technical debt (owner decision):* `test_model_integration.py`, `test_timing_integration.py` and `test_parity_integration.py` have the same missing-cache failure mode that P3 fixed for the memory tests; they were intentionally left unchanged.
+  - *Procedural deviations:*
+    - Two read-only shell commands ran before the `qa-plan` skill was loaded, although it restricts tools to Read, Grep and Glob; disclosed at the time.
+    - The `validate.ps1` rerun and the case-colliding test ID described under Verification.
+    - Two pasted `/closeout` lines could not be run through the Skill tool (manual-only); the owner typed the command.
+  - *Not run:* M2.4 or any later work; benchmark runs under the full protocol; a re-review of the remediation.
+- **Requires separate owner approval:** the staging, commit and push of the M2.3 closeout; further GPU runs; implementation of M2.4 and anything later. M2.4 remains **not authorized**.
 - No automatic commits, pushes, delegation or review loops.
 - Step 7 (shared agent instructions) and Step 8 (persistent project context) are accepted by the owner.
 
