@@ -41,6 +41,7 @@ inference_lab/                     # project root, contains pyproject.toml
 │       ├── models.py              # M1
 │       ├── parity.py              # M1
 │       ├── metrics.py             # M2
+│       ├── inputs.py              # M2  prepared batches and shared input validation
 │       ├── timing.py              # M2
 │       ├── memory.py              # M2
 │       ├── hardware.py            # M2
@@ -74,10 +75,11 @@ The project/directory name `inference_lab`, distribution name `inference-lab` an
 | `dataset.py` | Generate the deterministic 512-text fixture from committed source data; verify against the manifest; tokenize/pad/truncate to 128; batch positions and indexing | Timed tokenization; private datasets; external downloads |
 | `models.py` | Fetch/load the approved checkpoint at the pinned revision, explicit FP32, eval mode, requested/resolved attention backend, device placement | Automatic version upgrades, model training |
 | `parity.py` | Untimed CPU/CUDA output comparison under the documented tolerance; structured `ParityResult` | Timing; persistence |
+| `inputs.py` | Assemble batch positions 0–59 on the target device (`PreparedBatch`, `PreparedInputs`, `prepare_inputs`) and validate inputs/model/device consistency, shared by `timing.py` and `memory.py`; untimed | Timing; tokenization; silent device fallback |
 | `timing.py` | CPU timer, CUDA synchronization, per-batch timing samples | Reporting asynchronous dispatch time as execution |
-| `memory.py` | Separate configuration-level memory-profile pass: host RSS fields and CUDA allocator baselines/peaks | Calling total system RAM 'model memory'; background sampling threads |
+| `memory.py` | Separate configuration-level memory-profile pass: host RSS fields (baseline captured separately before warm-up) and CUDA allocator baselines/peaks; native-allocator and measurement validation | Calling total system RAM 'model memory'; background sampling threads; changing allocator settings; any CUDA call on CPU runs |
 | `metrics.py` | Pure functions: P50/P95, per-trial medians, summed batch seconds, throughput, spread and stability flag, units | Device or database access |
-| `hardware.py` | Hardware/software/environment snapshot (thread settings, precision flags, power plan, driver) | User secrets / personal identifiers; changing system settings |
+| `hardware.py` | Hardware/software/environment snapshot (CPU/GPU identity, driver, power plan, cuDNN version, SDPA flags, package versions); thread and precision settings are reused from the timing result | User secrets / personal identifiers; changing system settings; CUDA availability, enumeration, device-property or allocator APIs on CPU runs |
 | `benchmark.py` | `run_benchmark(config)`: apply controlled settings, parity check, warm-up, trials, validation, memory pass; returns an `ExperimentResult` | Streamlit imports, SQL, subprocess management |
 | `worker.py` (M3) | Subprocess entry point: read config JSON, call `run_benchmark`, write result/error JSON, exit code | SQLite access; Streamlit imports; long-running state |
 | `storage.py` (M3) | SQLite schema, persistence, read/query history, transaction handling, lifecycle updates | GPU timing or model execution |
@@ -122,8 +124,9 @@ For real runs, validation rejects iteration counts other than the protocol value
 - `throughput_inputs_per_sec`: `total_processed_inputs / sum_batch_execution_seconds`
 
 ### MemoryProfile (one per experiment; configuration-level)
-- Host: `host_rss_baseline_bytes`, `host_rss_after_profile_bytes`, `host_rss_delta_bytes`, `host_peak_working_set_bytes` (or `N/A`), `process_isolation`.
-- CUDA (CUDA runs only): `cuda_allocated_baseline_bytes`, `cuda_reserved_baseline_bytes`, `cuda_peak_allocated_bytes`, `cuda_peak_reserved_bytes`, plus above-baseline values.
+- The field set is identical for every run. A value that is unavailable is `None` (JSON `null`); "N/A" is a presentation label applied only by the UI.
+- Host: `host_rss_baseline_bytes` (captured separately before warm-up), `host_rss_after_profile_bytes`, `host_rss_delta_bytes`, `host_peak_working_set_bytes` (each `null` if unobtainable; the delta is `null` if either RSS is), `process_isolation`.
+- CUDA (`null` on CPU runs; never `null` in a completed CUDA run): `cuda_allocated_baseline_bytes`, `cuda_reserved_baseline_bytes`, `cuda_peak_allocated_bytes`, `cuda_peak_reserved_bytes`, `cuda_peak_allocated_above_baseline_bytes`, `cuda_peak_reserved_above_baseline_bytes`, plus the recorded allocator backend and allocator settings (read, never changed).
 - `method` / `scope` description text; definitions in `BENCHMARK_PROTOCOL.md` §5. Memory is **not** attached to individual trials.
 
 ### AggregateSummary
@@ -163,13 +166,13 @@ Errors carry a stable `error_code` and a human-readable message. Initial taxonom
 
 | `error_code` | Situation |
 |---|---|
-| `CONFIG_INVALID` | Unsupported value, protocol-count mismatch, matmul precision not `highest` |
+| `CONFIG_INVALID` | Unsupported value, protocol-count mismatch, matmul precision not `highest`; unsupported CUDA allocator configuration (non-native or unrecognized backend, caching disabled) |
 | `CUDA_UNAVAILABLE` | CUDA requested but not available or the device cannot run a real computation |
 | `MODEL_LOAD_FAILED` | Download/initialization failure or revision not found |
 | `ATTENTION_BACKEND_MISMATCH` | Resolved attention backend differs from the requested one |
 | `FIXTURE_INTEGRITY_FAILED` | Fixture hashes do not match the manifest |
 | `PARITY_FAILED` | CPU/CUDA output validation outside tolerance, non-finite logits, or label mismatch |
-| `INVALID_MEASUREMENT` | Wrong sample count, NaN, non-positive duration, empty samples |
+| `INVALID_MEASUREMENT` | Wrong sample count, NaN, non-positive duration, empty samples; inconsistent memory readings (see `BENCHMARK_PROTOCOL.md` §5), with raw readings preserved in the JSON-compatible error details where safely serializable (otherwise a bounded description) |
 | `CUDA_OOM` | GPU out of memory; the message suggests a smaller batch size, but the batch size is never changed automatically |
 | `CUDA_RUNTIME_ERROR` | Any other CUDA failure |
 | `WORKER_CRASHED` | Worker exited abnormally or produced no valid result (stderr tail captured) |

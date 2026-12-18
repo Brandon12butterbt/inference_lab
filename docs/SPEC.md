@@ -51,7 +51,7 @@ A user can start InferenceLab locally, choose CPU or CUDA GPU, select a supporte
 ### F3. Measure latency, throughput and memory
 - Follow `docs/BENCHMARK_PROTOCOL.md` exactly (10 warm-ups, 50 measured forwards per trial, 3 trials).
 - Measure per-batch execution time (not user-facing end-to-end latency); report P50 and P95 batch latency, per-trial medians, and throughput in inputs/second computed from **summed batch execution durations**.
-- Report host-process RSS and, for CUDA runs, PyTorch allocator peak allocated/reserved bytes with clear definitions; memory is one **configuration-level** profile collected in a separate pass. Report `N/A` if a metric cannot be obtained; never substitute estimates.
+- Report host-process RSS and, for CUDA runs, PyTorch allocator peak allocated/reserved bytes with clear definitions; memory is one **configuration-level** profile collected in a separate pass. A metric that cannot be obtained is stored as `null` and displayed as "N/A" only in the UI; never substitute estimates. CUDA profiling is validated for the native allocator only.
 - Flag instability when the spread between per-trial medians exceeds the documented initial threshold (10 %); never change iteration counts automatically.
 - **Acceptance:** every completed configuration has exactly 150 samples (3 × 50), all finite and strictly positive; unit-tested metric calculations (median/P50/P95, throughput, per-trial medians, spread/flag); CUDA timings synchronize correctly and a test demonstrates timings are not dispatch-only; metric labels and units are unambiguous.
 

@@ -2,7 +2,7 @@
 
 Source of truth for current progress and authorization. Requirements live in the other `docs/` files; operating rules live in [AGENTS.md](../AGENTS.md).
 
-**Last updated:** 2026-12-17, against the M2.2 remediation closeout (based on `4bff4f8`).
+**Last updated:** 2026-12-18, against the M2.3 documentation amendment (Step 16), based on `4b95447`.
 
 ## Project state
 
@@ -14,7 +14,7 @@ Current milestone: **M2 — Measurement engine, metrics, profiling and headless 
 | M1 — config, fixture, model loading, parity | Implemented, committed | `b95cf5c`, `e9d436b`, `a71ef2a`, `255bf5d` |
 | M2.1 — CPU/CUDA timing component | Implemented, committed | `51c9cf0` |
 | M2.2 — metrics and stability | Implemented; both independent review findings reproduced, remediated, validated and accepted by the owner. Remediation not independently re-reviewed | `b9ef79c` (implementation); remediation included in the M2.2 remediation closeout commit |
-| M2.3 — memory and hardware profiling | Next planned, **not authorized** | — |
+| M2.3 — memory and hardware profiling | Scope approved by the owner (Step 16). **Authorized for implementation only after the owner approves the `/develop` implementation plan.** GPU and hardware runs need separate authorization | — |
 | M2.4 — integrated headless benchmark | Future | — |
 | M3–M5 | Future | — |
 
@@ -64,7 +64,7 @@ See [AGENTS.md](../AGENTS.md). Default roles: Claude Code implements, Codex revi
 
 ## Authorization and next action
 
-- **Currently authorized:** no application implementation.
+- **Currently authorized:** M2.3 implementation within the Step 16 scope, subject to the owner's approval of the `/develop` implementation plan. No other application implementation; M2.4 and later are not authorized.
 - **Step 9 (automated validation):** implemented, validated as above and **accepted by the owner** on 2026-12-16, including both review corrections. One independent Codex review (static) was run on 2026-12-16; the owner accepted both findings:
   1. *P1, local Claude permission settings not excluded by a repository rule* (only a global Git ignore rule covered it). Remediated in `.gitignore`; verified that the repository rule matches and the file is neither tracked nor staged.
   2. *P2, hardware mode did not detect a required GPU test losing its `gpu` marker.* Reproduced with stub tests (exit 0), then remediated with an independent `-m gpu` collection check before the integration run. All 24 simulated checks pass, including each required marker removed, all removed, and uninterpretable collection output. No real hardware run. No second review.
@@ -113,7 +113,19 @@ See [AGENTS.md](../AGENTS.md). Default roles: Claude Code implements, Codex revi
     - During Step 15 planning, Claude invoked a web-fetch subagent (~124k tokens) without owner authorization, contrary to AGENTS.md. The `Agent` Deny rule was subsequently approved and added.
   - *Application authorization:* unchanged. Step 15 authorizes no application implementation, M2.2 remediation or M2.3 work.
 - **M2.2 remediation (2026-12-17):** reproduction was authorized first; the remediation plan was then approved with refinements (exact rational stability calculation, safe oversized-int validation, deterministic table-driven tests). Implementation and `standard` validation followed (see Verification), and the owner accepted the results and decided not to request another independent review. The remediation is included in the M2.2 remediation closeout commit. Outstanding GPU acceptance criteria are unchanged.
-- **Requires separate owner approval:** implementation of M2.3 and anything later. M2.3 remains **not authorized**.
+- **Step 16 (M2.3 scope and documentation amendment, 2026-12-18):** the owner approved the M2.3 QA plan with refinements and authorized a documentation-only work package. Edited `BENCHMARK_PROTOCOL.md` (revision r2.1, a clarification), `SPEC.md`, `ARCHITECTURE.md`, `TASKS.md` and this file. No application code, tests, dependencies, GPU or model runs, review, staging or commit were part of it. The methodology identifier `inferencelab-protocol-v0.2` is retained because the measurement procedure is unchanged. Approved decisions:
+  - *Representation:* unavailable memory and hardware values are `None`/JSON `null`; "N/A" is a UI label only. The memory-profile field set is identical for CPU and CUDA runs, with CUDA fields `null` on CPU runs. Above-baseline fields are `cuda_peak_allocated_above_baseline_bytes` and `cuda_peak_reserved_above_baseline_bytes`.
+  - *Allocator:* `torch.cuda.memory.get_allocator_backend()` must return `native`; native tuning options (including `expandable_segments`) are accepted and recorded, never changed. Other or unrecognized backends and configurations with caching disabled fail with `CONFIG_INVALID` before any allocator state changes.
+  - *Validation (`INVALID_MEASUREMENT`; nothing clamped; JSON-compatible diagnostics that preserve raw readings where safely serializable and otherwise give a bounded type/bit-length description):* non-negative integer readings; allocated ≤ reserved; peak ≥ baseline; allocated baseline > 0; `peak_wset` ≥ RSS within one `memory_info()` snapshot. No theoretical model-size check.
+  - *Host baseline:* captured by a separate call before warm-up; RSS reads are best-effort (`null`); cyclic-GC state is untouched; the pass runs under inference mode.
+  - *Hardware discovery:* GPU name, capability and VRAM for CUDA runs come from PyTorch properties of the selected device; `nvidia-smi` rows are never assumed to match it. On CPU runs GPU identity is recorded only from a single `nvidia-smi` row; an unambiguous driver version may still be recorded. CPU model comes from a read-only registry read. cuDNN version and SDPA flags are recorded on CPU runs only if no CUDA API is invoked, otherwise `null`.
+  - *CPU isolation:* tested by patching the CUDA availability, enumeration, device-property and allocator APIs to raise; a fresh-process `is_initialized()` check is supplementary only.
+  - *Code structure:* `inputs.py` is extracted from `timing.py` without compatibility aliases, with timing and validation behavior unchanged; thread and precision settings are reused from the timing result.
+  - *Tests:* existing regression coverage is preserved without treating the test count as an invariant; the required GPU test list in `scripts/validate.ps1` is updated as needed.
+  - *Approved implementation scope (subject to the `/develop` plan):* new `inputs.py`, `memory.py`, `hardware.py` and their tests; `timing.py` reduced; only the affected tests in `test_timing.py` and `test_timing_integration.py` retargeted; `scripts/validate.ps1`. No dependency, `pyproject.toml` or `uv.lock` change.
+  - *Status of these decisions:* approved by the owner as documentation for the M2.3 documentation closeout and recorded by that closeout commit. No implementation, test or validation run, GPU or model run, or independent review has occurred.
+  - *Open assumptions:* the `torch.cuda.memory.get_allocator_backend()` API, CUDA-API-free behavior of the cuDNN and SDPA getters and the psutil snapshot semantics are assumptions to be verified during implementation.
+- **Requires separate owner approval:** the M2.3 `/develop` implementation plan; GPU and hardware runs for M2.3; implementation of M2.4 and anything later. M2.4 remains **not authorized**.
 - No automatic commits, pushes, delegation or review loops.
 - Step 7 (shared agent instructions) and Step 8 (persistent project context) are accepted by the owner.
 

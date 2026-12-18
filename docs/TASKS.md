@@ -51,8 +51,9 @@ GPU tests are marked `gpu` and skip cleanly when CUDA is unavailable. On the ref
 **Tasks:**
 - `metrics.py` pure functions: P50/P95 (NumPy linear), per-trial medians, summed batch seconds, per-trial and aggregate throughput, spread percentage and stability flag (threshold 10 %).
 - `timing.py`: monotonic CPU timing and CUDA-synchronized timing (sync before and after each timed forward); GC handling per protocol.
-- `memory.py`: configuration-level memory profile (host RSS fields; CUDA baselines and peaks) in a separate pass.
-- `hardware.py`: environment snapshot including thread settings, precision flags, attention backend, power plan, driver version (read-only; `N/A` when unavailable).
+- `inputs.py` (M2.3): `PreparedBatch`, `PreparedInputs`, `prepare_inputs` and the shared input/model/device validation, extracted from `timing.py` without changing timing or validation behavior and without compatibility aliases.
+- `memory.py`: configuration-level memory profile (host RSS fields; CUDA baselines and peaks) in a separate pass; the host baseline is captured separately before warm-up; native-allocator validation; unavailable values are `null`.
+- `hardware.py`: environment snapshot including thread settings and precision flags (reused from the timing result), attention backend, SDPA flags, cuDNN version, power plan, driver version (read-only; `null` when unavailable or ambiguous; no CUDA API calls on CPU runs).
 - `benchmark.py`: `run_benchmark(config)` implementing protocol steps 1–11 in-process (no subprocess, no database), including controlled `cpu_threads`, matmul precision, parity step for CUDA, sample validation and failure codes; JSON-serializable result.
 - **Headless benchmark integration test** (`tests/test_benchmark.py`): CPU run with the full protocol parameters at batch size 1; CUDA equivalent as a conditional `gpu` test.
 - Test showing synchronized CUDA timings are not dispatch-only.
