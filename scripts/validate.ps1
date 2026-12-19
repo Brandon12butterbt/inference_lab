@@ -39,6 +39,8 @@ $requiredGpuTests = @(
     'tests.test_parity_integration::test_real_cpu_cuda_parity_batch_4_position_10'
     'tests.test_timing_integration::test_real_cuda_timing_smoke_batch_4'
     'tests.test_memory_integration::test_real_cuda_memory_profile_batch_4'
+    'tests.test_benchmark_integration::test_real_cuda_benchmark_batch_1'
+    'tests.test_timing_integration::test_cuda_synchronized_timing_is_not_dispatch_only'
 )
 
 $root = Split-Path -Parent $PSScriptRoot

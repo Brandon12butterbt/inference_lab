@@ -38,12 +38,14 @@ def cfg(device="cpu", batch_size=4, cpu_threads=3):
 class FakeModel(nn.Module):
     """Records calls into a shared event list; optionally fails on the n-th call."""
 
-    def __init__(self, events, fail_on_call=None, error=None):
+    def __init__(self, events, fail_on_call=None, error=None, output=None):
         super().__init__()
         self.weight = nn.Parameter(torch.zeros(1))
         self.events = events
         self.fail_on_call = fail_on_call
         self.error = error or RuntimeError("boom")
+        # ``output(call_number, input_ids)`` replaces the default valid output.
+        self.output = output
         self.calls = 0
         self.inference_flags = []
         self.gc_flags = []
@@ -57,7 +59,14 @@ class FakeModel(nn.Module):
         self.seen_rows.append(input_ids[:, 0].tolist())
         if self.calls == self.fail_on_call:
             raise self.error
-        return SimpleNamespace(logits=None)
+        if self.output is not None:
+            return self.output(self.calls, input_ids)
+        return SimpleNamespace(logits=valid_logits(input_ids))
+
+
+def valid_logits(input_ids):
+    """Finite float32 logits of the shape the pinned two-label model produces."""
+    return torch.zeros(input_ids.shape[0], 2, dtype=torch.float32)
 
 
 BASELINE = PrecisionSettings(
@@ -500,6 +509,110 @@ def test_failure_during_warmup_is_reported(env, events):
     inputs = input_prep.prepare_inputs(cfg(), make_fixture())
     with pytest.raises(InferenceLabError):
         timing.run_timing(cfg(), new_model(events, fail_on_call=4), inputs)
+
+
+# --- CPU output validation on the first warm-up forward --------------------------------------------
+
+
+def output_of(logits):
+    return lambda call, input_ids: SimpleNamespace(logits=logits(input_ids))
+
+
+INVALID_OUTPUTS = {
+    "no-logits-attribute": lambda call, ids: object(),
+    "logits-none": lambda call, ids: SimpleNamespace(logits=None),
+    "logits-not-a-tensor": lambda call, ids: SimpleNamespace(logits=[[0.0, 0.0]]),
+    "wrong-batch-dimension": output_of(lambda ids: torch.zeros(ids.shape[0] + 1, 2)),
+    "wrong-label-count": output_of(lambda ids: torch.zeros(ids.shape[0], 3)),
+    "wrong-rank": output_of(lambda ids: torch.zeros(ids.shape[0])),
+    "float64": output_of(lambda ids: torch.zeros(ids.shape[0], 2, dtype=torch.float64)),
+    "float16": output_of(lambda ids: torch.zeros(ids.shape[0], 2, dtype=torch.float16)),
+    "nan": output_of(lambda ids: torch.full((ids.shape[0], 2), math.nan)),
+    "inf": output_of(lambda ids: torch.full((ids.shape[0], 2), math.inf)),
+    "negative-inf": output_of(lambda ids: torch.full((ids.shape[0], 2), -math.inf)),
+}
+
+
+@pytest.mark.parametrize("name", INVALID_OUTPUTS)
+def test_invalid_cpu_output_fails_with_invalid_measurement(env, events, name):
+    inputs = input_prep.prepare_inputs(cfg(), make_fixture())
+    model = new_model(events, output=INVALID_OUTPUTS[name])
+    with pytest.raises(InferenceLabError) as err:
+        timing.run_timing(cfg(), model, inputs)
+    assert err.value.code is ErrorCode.INVALID_MEASUREMENT
+    assert "first warm-up forward" in str(err.value)
+    assert model.calls == 1  # stopped at once: no further forward, no retry
+    assert "clock" not in events  # nothing was timed
+    json.dumps(err.value.details, allow_nan=False)  # diagnostics are JSON-safe
+
+
+def test_one_nonfinite_value_among_finite_ones_is_rejected(env, events):
+    def one_nan(call, input_ids):
+        logits = valid_logits(input_ids)
+        logits[-1, -1] = math.nan
+        return SimpleNamespace(logits=logits)
+
+    inputs = input_prep.prepare_inputs(cfg(), make_fixture())
+    with pytest.raises(InferenceLabError) as err:
+        timing.run_timing(cfg(), new_model(events, output=one_nan), inputs)
+    assert err.value.code is ErrorCode.INVALID_MEASUREMENT
+
+
+def test_output_details_are_bounded_and_never_hold_tensor_contents(env, events):
+    inputs = input_prep.prepare_inputs(cfg(), make_fixture())
+    model = new_model(events, output=INVALID_OUTPUTS["wrong-label-count"])
+    with pytest.raises(InferenceLabError) as err:
+        timing.run_timing(cfg(), model, inputs)
+    assert err.value.details == {"shape": [4, 3], "expected_shape": [4, 2]}
+
+
+def test_only_the_first_warmup_output_is_checked(env, events):
+    """The check adds no forward and looks at one output; later outputs are not read."""
+
+    def bad_after_the_first(call, input_ids):
+        if call == 1:
+            return SimpleNamespace(logits=valid_logits(input_ids))
+        return SimpleNamespace(logits=None)
+
+    inputs = input_prep.prepare_inputs(cfg(), make_fixture())
+    model = new_model(events, output=bad_after_the_first)
+    result = timing.run_timing(cfg(), model, inputs)
+    assert model.calls == 10 + 3 * 50
+    assert result.warmup_forwards == 10
+
+
+@pytest.mark.parametrize("batch_size", [1, 4, 32])
+def test_valid_output_is_accepted_for_every_batch_size(env, events, batch_size):
+    inputs = input_prep.prepare_inputs(cfg(batch_size=batch_size), make_fixture())
+    model = new_model(events)
+    timing.run_timing(cfg(batch_size=batch_size), model, inputs)
+    assert model.calls == 160
+
+
+def test_cuda_outputs_are_not_inspected_during_warmup(env, events):
+    """On CUDA a finiteness check would add a host synchronization: not done there."""
+    config = cfg("cuda:0")
+    inputs = input_prep.prepare_inputs(config, make_fixture())
+    model = new_model(events, "cuda:0", output=INVALID_OUTPUTS["nan"])
+    del events[:]
+    timing.run_timing(config, model, inputs)
+    assert events[:11] == ["forward"] * 10 + ["sync:cuda:0"]  # unchanged sequence
+
+
+def test_cpu_output_check_runs_in_inference_mode_with_no_extra_events(env, events):
+    inputs = input_prep.prepare_inputs(cfg(), make_fixture())
+    del events[:]
+    timing.run_timing(cfg(), new_model(events), inputs)
+    assert events == ["forward"] * 10 + ["clock", "forward", "clock"] * 150
+
+
+def test_invalid_output_leaves_gc_in_its_entry_state(env, events):
+    inputs = input_prep.prepare_inputs(cfg(), make_fixture())
+    model = new_model(events, output=INVALID_OUTPUTS["nan"])
+    assert gc.isenabled()
+    with pytest.raises(InferenceLabError):
+        timing.run_timing(cfg(), model, inputs)
+    assert gc.isenabled()
 
 
 # --- input/model validation ----------------------------------------------------------------------

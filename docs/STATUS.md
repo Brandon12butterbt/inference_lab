@@ -2,7 +2,7 @@
 
 Source of truth for current progress and authorization. Requirements live in the other `docs/` files; operating rules live in [AGENTS.md](../AGENTS.md).
 
-**Last updated:** 2026-12-18, at the M2.3 closeout (Step 17), based on `c5c10b1`.
+**Last updated:** 2026-12-18, at the M2.4 closeout (Step 18), based on `128826d`.
 
 ## Project state
 
@@ -15,7 +15,7 @@ Current milestone: **M2 — Measurement engine, metrics, profiling and headless 
 | M2.1 — CPU/CUDA timing component | Implemented, committed | `51c9cf0` |
 | M2.2 — metrics and stability | Implemented; both independent review findings reproduced, remediated, validated and accepted by the owner. Remediation not independently re-reviewed | `b9ef79c` (implementation); remediation included in the M2.2 remediation closeout commit |
 | M2.3 — memory and hardware profiling | Implemented, validated, independently reviewed once, both findings remediated (remediation not re-reviewed) and **accepted by the owner** (Step 17). Two owner-approved hardware-mode runs passed; this is not complete M2 GPU acceptance | Implementation included in the M2.3 closeout commit; scope documentation in `c5c10b1` |
-| M2.4 — integrated headless benchmark | Future | — |
+| M2.4 — integrated headless benchmark | Implemented, validated, hardware-validated once (before the remediation), independently reviewed once, both P2 findings reproduced and remediated (remediation not re-reviewed, not re-run on hardware) and **accepted by the owner** (Step 18). The owner accepts the M2 acceptance requirements as satisfied, subject to the verification boundaries in Step 18 | Included in the M2.4 closeout commit |
 | M3–M5 | Future | — |
 
 "Implemented" and "committed" do not imply freshly tested or accepted; see Verification.
@@ -55,11 +55,14 @@ Two static findings from the independent Codex review of `b9ef79c`, both Medium.
 - **Run on 2026-12-18** (M2.3 working tree on `c5c10b1`, before the closeout commit):
   - `standard`, after the Codex remediation: exit 0; Ruff check and format check passed; 833 passed, 11 skipped (the opt-in integration tests). An earlier `standard` run failed with exit 3 ("819 selected, 818 reported") because two test IDs differed only by case; fixed with an explicit ID and rerun (808 passed, 11 skipped). The script was rerun after its output was truncated before `RESULT:`, which deviated from the skill's "run once".
   - `hardware` (`-Mode hardware -AuthorizeHardware`), two owner-approved runs, one each before and after the remediation: both exit 0, `RESULT: PASSED (hardware)`, 11 passed, 0 skipped. All four required GPU tests passed in both: `test_cuda_placement_keeps_the_pinned_model`, `test_real_cpu_cuda_parity_batch_4_position_10`, `test_real_cuda_timing_smoke_batch_4` and `test_real_cuda_memory_profile_batch_4`. The script itself reports that this is not complete M2 GPU acceptance.
-- **Historical, at Step 9:** the suite had 608 tests: the 604 that existed at `ccdf814` plus 4 validation infrastructure regression tests (`tests/test_validation_infrastructure.py`). **Previous suite (M2.2):** 626 tests. **Current suite:** 844 tests (833 passed + 11 skipped); the test count is not an invariant, but all 626 earlier test IDs were confirmed still present before the M2.3 changes were validated.
-- Markers: `integration` (11 tests), `gpu` (4), `slow` (4). Real-model tests remain opt-in (`INFERENCE_LAB_RUN_MODEL_INTEGRATION=1`) and cache-only.
+- **Run on 2026-12-18** (M2.4 working tree on `128826d`, before the closeout commit; the order matters, see Step 18):
+  - `standard`, before the review: exit 0; 944 passed, 14 skipped; after the owner's `started_at_utc` refinement: 947 passed, 14 skipped.
+  - `hardware` (`-Mode hardware -AuthorizeHardware`), one owner-approved run, **on the tree before the two review remediations**: exit 0, `RESULT: PASSED (hardware)`, 14 passed, 0 skipped (961 collected, 14 selected). All six required GPU tests executed and passed: the four above plus `test_real_cuda_benchmark_batch_1` and `test_cuda_synchronized_timing_is_not_dispatch_only`. The script again reports that this is not complete M2 GPU acceptance; the owner's acceptance is recorded in Step 18.
+  - `standard`, **after the remediation** (final state): exit 0; Ruff check and format check passed; 958 passed, 0 failed, 14 skipped (the opt-in integration tests). **No hardware run has been made on the post-remediation tree.**
+- **Historical, at Step 9:** the suite had 608 tests: the 604 that existed at `ccdf814` plus 4 validation infrastructure regression tests (`tests/test_validation_infrastructure.py`). **Previous suite (M2.2):** 626 tests. **Previous suite (M2.3):** 844 tests (833 passed + 11 skipped). **Current suite:** 972 tests (958 passed + 14 skipped); the test count is not an invariant. Earlier test IDs were confirmed present at the M2.3 validation; this was not re-checked for M2.4.
+- Counts verified at M2.4: six required GPU tests, each carrying the `gpu` marker (checked by `scripts/validate.ps1`); 14 tests selected in hardware mode; 14 opt-in tests skipped in `standard`. The per-marker totals (`integration`, `gpu`, `slow`) were not recounted at M2.4. Real-model tests remain opt-in (`INFERENCE_LAB_RUN_MODEL_INTEGRATION=1`) and cache-only.
 - `tests/conftest.py` establishes Hugging Face offline mode before `huggingface_hub` is imported and refuses to run otherwise. The socket block covers `socket.connect` only; it is not a general network sandbox.
-- **No complete M2 GPU acceptance claim.** Hardware mode ran on 2026-12-18 (two runs, above), so the four required GPU tests have been executed and passed on the reference machine. M2 GPU acceptance as a whole remains open (see the outstanding objective below).
-- **Outstanding M2 acceptance objective:** an explicit test demonstrating that synchronized CUDA timing is not merely dispatch timing (Protocol §9). No such test exists. A passing hardware-mode run would not by itself complete M2 GPU acceptance.
+- **M2 GPU acceptance:** at M2.3 it was open, because no test showed that synchronized CUDA timing is not merely dispatch timing (Protocol §9). M2.4 added that test, and it passed in the hardware-mode run above. **The owner accepted that hardware evidence as satisfying the Protocol §9 synchronization objective and accepts the M2 acceptance requirements as satisfied (2026-12-18)**, subject to the boundaries in Step 18. The script's own "NOT complete M2 GPU acceptance" line is a fixed message and is not a judgment of the owner's acceptance.
 
 ## Operating model
 
@@ -67,7 +70,7 @@ See [AGENTS.md](../AGENTS.md). Default roles: Claude Code implements, Codex revi
 
 ## Authorization and next action
 
-- **Currently authorized:** closeout of M2.3 as the owner approves each step (documentation, staging, commit, push). No application implementation; M2.4 and later are not authorized.
+- **Currently authorized:** closeout of M2.4 as the owner approves each step (documentation, staging, commit, push). No application implementation; M3 and later are not authorized.
 - **Step 9 (automated validation):** implemented, validated as above and **accepted by the owner** on 2026-12-16, including both review corrections. One independent Codex review (static) was run on 2026-12-16; the owner accepted both findings:
   1. *P1, local Claude permission settings not excluded by a repository rule* (only a global Git ignore rule covered it). Remediated in `.gitignore`; verified that the repository rule matches and the file is neither tracked nor staged.
   2. *P2, hardware mode did not detect a required GPU test losing its `gpu` marker.* Reproduced with stub tests (exit 0), then remediated with an independent `-m gpu` collection check before the integration run. All 24 simulated checks pass, including each required marker removed, all removed, and uninterpretable collection output. No real hardware run. No second review.
@@ -146,7 +149,26 @@ See [AGENTS.md](../AGENTS.md). Default roles: Claude Code implements, Codex revi
     - The `validate.ps1` rerun and the case-colliding test ID described under Verification.
     - Two pasted `/closeout` lines could not be run through the Skill tool (manual-only); the owner typed the command.
   - *Not run:* M2.4 or any later work; benchmark runs under the full protocol; a re-review of the remediation.
-- **Requires separate owner approval:** the staging, commit and push of the M2.3 closeout; further GPU runs; implementation of M2.4 and anything later. M2.4 remains **not authorized**.
+- **Step 18 (M2.4 integrated headless benchmark, 2026-12-18):** M2.4 was implemented after the owner approved the `/develop` plan (seven files, ten decisions), validated, hardware-validated once, independently reviewed once and remediated; the owner **accepted** the result. Delivered: `src/inference_lab/benchmark.py` (`run_benchmark(config)` running protocol steps 1–11 in-process, and the strict `ExperimentResult` with `to_dict`, `to_json` and `from_dict`); `timing.check_cpu_output` (the first CPU warm-up output must be finite float32 logits of shape `(batch, 2)`, else `INVALID_MEASUREMENT`; no added forward, nothing in the timed region, CUDA path unchanged); the synchronization experiment in `tests/test_timing_integration.py`; and two more required GPU test IDs in `scripts/validate.ps1`. Failures propagate as the component's own `InferenceLabError`; no partial result is returned. No dependency, `pyproject.toml`, `uv.lock` or documentation change was part of the implementation; methodology id `inferencelab-protocol-v0.2` unchanged.
+  - *Owner-approved layout deviation:* `TASKS.md` names `tests/test_benchmark.py` for the integration test. The real-model runs are in the separate, opt-in `tests/test_benchmark_integration.py` (batch size 1, cache-only); `tests/test_benchmark.py` holds the offline orchestration tests, which use synthetic fixtures and are not measurements. `TASKS.md` was not edited.
+  - *Lifecycle timestamps:* `created_at_utc` at entry; `started_at_utc` at the beginning of benchmark execution, before environment and model setup; `finished_at_utc` after the memory pass. The initial implementation stamped `started_at_utc` just before the parity check; the owner redefined it, and the change was made and validated **before** the hardware run and the independent review, so both covered the final definition. These are lifecycle metadata, separate from the measured inference durations.
+  - *Hardware validation (pre-remediation tree):* exit 0, 14 passed, 0 skipped. Exploratory integration readings at batch size 1 in the shared pytest process, not protocol results and supporting no performance claim: CPU p50 21.308 ms, spread 3.32% (stable), parity not applicable; CUDA (RTX 5070 Ti) p50 2.523 ms, spread 3.41% (stable), parity passed with max_abs_diff 7.153e-07. Synchronization experiment (test-specific, previously unvalidated criteria: at least 4 of 7 controls pending, median ratio at least 2): synchronized median 16.369 ms, dispatch-only median 0.220 ms, ratio 74.3, controls pending 7/7, synchronized observations complete 7/7.
+  - *Independent review:* one Codex working-tree review. Session `VERIFIED` by the launcher (exit 0); the launcher still labels the working-tree invocation path `UNVERIFIED`, so it is not proof of an end-to-end launcher path. It reported no launcher `NOTE` lines. It was static (Codex ran no tests). It covered the tree before the remediations below.
+  - *Findings, both P2 in `ExperimentResult.from_dict`, accepted for investigation, **reproduced** with the real implementation and valid synthetic fixtures, then remediated:*
+    1. Latency sample values were not validated on restore: zero, negative, boolean and string values were accepted. Remediation: `timing.validate_samples` is reused after the structural checks (`INVALID_MEASUREMENT`); `timing.py` unchanged by it.
+    2. Parity status was not tied to the device: a CUDA result with a CPU parity section, and a CPU result with a CUDA parity section, were accepted. Remediation: CPU requires `not_applicable` and CUDA requires `passed` (`CONFIG_INVALID`).
+    - Regression tests cover all reproduced inputs, with valid CPU and CUDA controls. The remediation was validated offline only (final `standard` run above), **was not independently re-reviewed and was not re-run on hardware.**
+  - *Unverified considerations for M3 planning (not confirmed defects; not authorized work):* `from_dict` does not cross-check (1) the `aggregate` and per-trial metrics against the raw samples, (2) `parity.compared_device` against `config.device`, or (3) the `execution`, `memory` and `environment` sections against the config.
+  - *Verification boundaries:*
+    - The synchronization experiment's criteria have one passing run on one machine; they were not calibrated or repeated.
+    - The CPU warm-up output check was exercised against fakes and, in the hardware run, the real model's output; it is CPU only, so CUDA outputs are covered by the parity check, not by this check.
+    - Repeated application of the FP32 and thread settings is runtime-verified offline on the CPU side only (`test_applying_the_execution_settings_twice_is_stable`); CUDA-side behavior is source-based.
+    - `run_benchmark` runs in the pytest process (`shared_process`); the one-subprocess-per-configuration worker is M3. No full official benchmark run has been made.
+    - A CUDA run with `CUDA_LAUNCH_BLOCKING=1` skips the synchronization experiment; hardware mode treats a skip as a failure.
+  - *Deferred technical debt (owner decision, unchanged):* `test_model_integration.py`, `test_timing_integration.py` and `test_parity_integration.py` still have the missing-cache failure mode that P3 fixed for the memory tests and that the new `tests/test_benchmark_integration.py` guards against. They were intentionally left unchanged.
+  - *Procedural notes:* this file said M2.4 was not authorized until this closeout; the owner's later messages authorized the work and superseded it. `started_at_utc` is not defined in `ARCHITECTURE.md`; its definition is recorded here and in the `benchmark.py` docstring.
+  - *Not run:* M3 or any later work; a full official-protocol benchmark; a re-review or hardware re-run of the remediation.
+- **Requires separate owner approval:** the staging, commit and push of the M2.4 closeout; further GPU runs; implementation of M3 and anything later. M3 remains **not authorized**.
 - No automatic commits, pushes, delegation or review loops.
 - Step 7 (shared agent instructions) and Step 8 (persistent project context) are accepted by the owner.
 

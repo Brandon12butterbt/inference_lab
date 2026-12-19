@@ -32,6 +32,7 @@ from inference_lab.config import BenchmarkConfig
 from inference_lab.dataset import MEASURED_POSITIONS, WARMUP_POSITIONS
 from inference_lab.errors import ErrorCode, InferenceLabError
 from inference_lab.inputs import PreparedBatch, PreparedInputs
+from inference_lab.parity import NUM_LABELS
 from inference_lab.precision import PrecisionSettings, apply_fp32_baseline
 
 NS_PER_MS = 1_000_000
@@ -165,10 +166,57 @@ def validate_samples(samples: list[list[float]], trials: int, per_trial: int) ->
 # --- timed loops ---------------------------------------------------------------------------
 
 
+def _invalid_output(
+    message: str, details: dict[str, Any] | None = None
+) -> InferenceLabError:
+    return InferenceLabError(
+        ErrorCode.INVALID_MEASUREMENT,
+        f"Invalid output from the first warm-up forward: {message}",
+        details,
+    )
+
+
+def check_cpu_output(output: Any, batch_size: int) -> None:
+    """Raise ``INVALID_MEASUREMENT`` unless a CPU forward's output is usable logits.
+
+    Untimed. Called on the first warm-up forward only, so it adds no forward and
+    nothing inside the timed region. Requires a ``logits`` tensor of shape
+    ``(batch_size, NUM_LABELS)``, dtype float32, with every value finite. Diagnostics
+    are bounded and JSON-compatible: the output's type name, never its contents.
+    """
+    logits = getattr(output, "logits", None)
+    if not isinstance(logits, torch.Tensor):
+        raise _invalid_output(
+            f"no logits tensor (output type {type(output).__name__}, logits type "
+            f"{type(logits).__name__}).",
+            {
+                "output_type": type(output).__name__,
+                "logits_type": type(logits).__name__,
+            },
+        )
+    expected = (batch_size, NUM_LABELS)
+    if tuple(logits.shape) != expected:
+        raise _invalid_output(
+            f"logits shape {tuple(logits.shape)}, expected {expected}.",
+            {"shape": list(logits.shape), "expected_shape": list(expected)},
+        )
+    if logits.dtype != torch.float32:
+        raise _invalid_output(
+            f"logits dtype {logits.dtype}, expected torch.float32.",
+            {"dtype": str(logits.dtype), "expected_dtype": "torch.float32"},
+        )
+    if not bool(torch.isfinite(logits).all()):
+        raise _invalid_output("logits contain NaN or infinite values.")
+
+
 def _warmup(model: Any, inputs: PreparedInputs, cuda: bool) -> None:
     for position in WARMUP_POSITIONS:
         batch = inputs.batches[position]
-        model(input_ids=batch.input_ids, attention_mask=batch.attention_mask)
+        output = model(input_ids=batch.input_ids, attention_mask=batch.attention_mask)
+        # CPU only: on CUDA a finiteness check would need a host synchronization the
+        # warm-up does not otherwise perform; the parity check covers CUDA outputs.
+        if position == WARMUP_POSITIONS.start and not cuda:
+            check_cpu_output(output, inputs.batch_size)
     if cuda:
         input_prep.synchronize(inputs.device)
 

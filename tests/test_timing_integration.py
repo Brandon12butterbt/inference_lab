@@ -12,10 +12,12 @@ metadata are not integrated yet, and nothing is stored. Assertions check structu
 only, never speed.
 """
 
+import math
 import os
 import statistics
 
 import pytest
+import torch
 
 from inference_lab import inputs as input_prep
 from inference_lab import models, timing
@@ -104,3 +106,118 @@ def test_real_cuda_timing_smoke_batch_4():
     summarize(result)
     check_structure(result, "cuda:0")
     assert result.timing_mechanism == "cuda_synchronized_perf_counter_ns"
+
+
+# --- synchronized timing is not dispatch-only (Protocol section 9) -----------------------
+#
+# Needs a CUDA GPU but no model. The workload is fixed (no calibration, no resizing, no
+# retry) and the acceptance criteria are specific to this test and not yet validated on
+# real hardware; a failure is reported, never worked around. Each observation runs the
+# same workload on the same inputs. The production observation drives the real
+# ``timing._trial_cuda`` (synchronize, clock, forward, synchronize, clock); the control
+# is the same sequence without the synchronize after the forward. A CUDA event recorded
+# after the last matmul is queried (non-blocking) straight after each measurement: a
+# pending event proves the GPU was still working when the clock was read.
+
+MATRIX_SIZE = 2048
+MATMULS_PER_OBSERVATION = 16
+MATCHED_PAIRS = 7
+MIN_PENDING_CONTROLS = 4
+MIN_MEDIAN_RATIO = 2.0
+WARMUP_OBSERVATIONS = 3
+
+
+class MatmulWorkload:
+    """16 FP32 2048 x 2048 matmuls into preallocated buffers, then one CUDA event."""
+
+    def __init__(self, device):
+        generator = torch.Generator(device=device).manual_seed(0)
+        scale = 1.0 / math.sqrt(MATRIX_SIZE)
+        shape = (MATRIX_SIZE, MATRIX_SIZE)
+        self.weight = torch.randn(shape, device=device, generator=generator) * scale
+        self.first = torch.randn(shape, device=device, generator=generator)
+        self.second = torch.empty(shape, device=device)
+        self.event = torch.cuda.Event()
+
+    def __call__(self, input_ids, attention_mask):
+        source, target = self.first, self.second
+        for _ in range(MATMULS_PER_OBSERVATION):
+            torch.mm(source, self.weight, out=target)
+            source, target = target, source
+        self.event.record()
+
+
+def synchronized_observation(workload, batches, device):
+    """Production path: ``(elapsed_ms, completed_after_measurement)``."""
+    (elapsed,) = timing._trial_cuda(workload, batches, device)
+    return elapsed, workload.event.query()
+
+
+def dispatch_only_observation(workload, batch, device):
+    """Control, same sequence minus the closing synchronize: ``(elapsed_ms, pending)``."""
+    torch.cuda.synchronize(device)  # drain earlier work, outside the measured region
+    start = timing._clock()
+    workload(input_ids=batch.input_ids, attention_mask=batch.attention_mask)
+    end = timing._clock()
+    pending = not workload.event.query()  # straight after the measurement
+    torch.cuda.synchronize(device)  # let the GPU finish before the next observation
+    return (end - start) / timing.NS_PER_MS, pending
+
+
+@pytest.mark.gpu
+def test_cuda_synchronized_timing_is_not_dispatch_only():
+    # Checked here, after the opt-in gate, so ordinary collection never queries CUDA.
+    if not models.cuda_available():
+        pytest.skip("no CUDA device available on this machine")
+    if os.environ.get("CUDA_LAUNCH_BLOCKING") == "1":
+        pytest.skip(
+            "CUDA_LAUNCH_BLOCKING=1 makes every launch synchronous, so a dispatch-only "
+            "control cannot be observed; the environment was not modified"
+        )
+    device = "cuda:0"
+    workload = MatmulWorkload(device)
+    ids = torch.zeros(1, 128, dtype=torch.int64, device=device)
+    batch = input_prep.PreparedBatch(
+        position=0, fixture_indices=[0], input_ids=ids, attention_mask=ids.clone()
+    )
+
+    # Warm-up outside every measurement: the workload (cuBLAS handle and kernels), the
+    # event instrumentation, and both observation paths.
+    for _ in range(WARMUP_OBSERVATIONS):
+        synchronized_observation(workload, (batch,), device)
+        dispatch_only_observation(workload, batch, device)
+    torch.cuda.synchronize(device)
+
+    synchronized, completed, dispatch, pending = [], [], [], []
+    for pair in range(MATCHED_PAIRS):
+        order = ("sync", "dispatch") if pair % 2 == 0 else ("dispatch", "sync")
+        for kind in order:
+            if kind == "sync":
+                elapsed, done = synchronized_observation(workload, (batch,), device)
+                synchronized.append(elapsed)
+                completed.append(done)
+            else:
+                elapsed, was_pending = dispatch_only_observation(
+                    workload, batch, device
+                )
+                dispatch.append(elapsed)
+                pending.append(was_pending)
+
+    median_sync = statistics.median(synchronized)
+    median_dispatch = statistics.median(dispatch)
+    print(
+        "synchronization experiment (test-specific, unvalidated criteria): "
+        f"synchronized median {median_sync:.3f} ms, dispatch-only median "
+        f"{median_dispatch:.3f} ms, ratio {median_sync / median_dispatch:.1f}; "
+        f"control pending {sum(pending)}/{MATCHED_PAIRS}; "
+        f"synchronized completed {sum(completed)}/{MATCHED_PAIRS}"
+    )
+    assert all(completed), "a synchronized observation ended before the GPU finished"
+    assert sum(pending) >= MIN_PENDING_CONTROLS, (
+        f"the dispatch-only control was pending in only {sum(pending)} of "
+        f"{MATCHED_PAIRS} observations: the workload does not outrun the launch"
+    )
+    assert median_sync >= MIN_MEDIAN_RATIO * median_dispatch, (
+        f"synchronized median {median_sync:.3f} ms is not at least "
+        f"{MIN_MEDIAN_RATIO}x the dispatch-only median {median_dispatch:.3f} ms"
+    )
