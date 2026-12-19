@@ -9,7 +9,7 @@
 ![Platform: Windows 11](https://img.shields.io/badge/platform-Windows%2011-0078D4)
 
 > [!IMPORTANT]
-> **InferenceLab is under active development.** Model loading, parity validation, forward-pass timing and metric computation are implemented as tested components. They are not yet assembled into an end-to-end benchmark, and there is no CLI or dashboard yet. No benchmark results are published. See the [roadmap](#roadmap) and [current status](docs/STATUS.md).
+> **InferenceLab is under active development.** The in-process measurement engine (milestone M2) is complete: model loading, parity validation, forward-pass timing, metrics, memory and hardware profiling, and an integrated headless benchmark, `run_benchmark(config)`. Persistence, a subprocess worker, a CLI and the dashboard are not built yet (M3 onward), and **no benchmark results are published**. See the [roadmap](#roadmap) and [current status](docs/STATUS.md).
 
 InferenceLab investigates how device choice (CPU or CUDA) and batch size affect the latency, throughput and memory behavior of a pretrained transformer under controlled conditions.
 
@@ -53,15 +53,17 @@ It is an ML systems engineering project. Calling a model in a loop with a timer 
 | Model loading | Cache-only loading of the pinned checkpoint with checksum, dtype and attention-backend verification; explicit device placement with no silent CPU fallback | [`models.py`](src/inference_lab/models.py) |
 | Precision control | Sets and reads back the FP32 baseline, including TF32 disablement for CUDA matmul and cuDNN | [`precision.py`](src/inference_lab/precision.py) |
 | Parity validation | Untimed comparison of CPU and CUDA logits with a structured pass/fail result | [`parity.py`](src/inference_lab/parity.py) |
-| Timing | Device-resident batch preparation, warm-up, and CPU or synchronized-CUDA timing over three trials | [`timing.py`](src/inference_lab/timing.py) |
+| Input preparation | Device-resident batch assembly for batch positions 0–59, shared by timing, memory profiling and parity | [`inputs.py`](src/inference_lab/inputs.py) |
+| Timing | Warm-up (with an output sanity check on the first CPU forward) and CPU or synchronized-CUDA timing over three trials | [`timing.py`](src/inference_lab/timing.py) |
 | Metrics and stability | Per-trial and aggregate latency and throughput, percentiles, trial-median spread and a stability flag | [`metrics.py`](src/inference_lab/metrics.py) |
+| Memory profiling | A separate, untimed pass recording host RSS and peak working set and, on CUDA, native-allocator allocated and reserved bytes, with strict validation | [`memory.py`](src/inference_lab/memory.py) |
+| Hardware capture | CPU, RAM, GPU, driver, power plan and package-version snapshot; unavailable values are `null`, never guessed | [`hardware.py`](src/inference_lab/hardware.py) |
+| Integrated benchmark | `run_benchmark(config)` runs protocol steps 1–11 in-process and returns a strict, JSON-round-trippable `ExperimentResult`; any failure raises the failing component's own error and no partial result is returned | [`benchmark.py`](src/inference_lab/benchmark.py) |
 
-These correspond to milestones M1, M2.1 and M2.2. The metrics component has [open review findings](docs/STATUS.md#open-review-findings).
+These correspond to milestones M1 and M2 (M2.1–M2.4). The two independent-review findings on the metrics component (M2.2) and the findings on M2.3 and M2.4 were reproduced, remediated and accepted; see [docs/STATUS.md](docs/STATUS.md).
 
 ### Planned, not implemented
 
-- Host and CUDA memory profiling; hardware and environment capture (M2.3)
-- Integrated headless benchmark runner, `run_benchmark(config)` (M2.4)
 - SQLite persistence, subprocess-per-configuration execution and cross-run comparison (M3)
 - Local Streamlit dashboard (M4)
 - End-to-end validation and published measurements with their conditions (M5)
@@ -82,21 +84,26 @@ flowchart TB
         WORKER["Worker subprocess<br/>one per configuration, sequential"]
     end
 
-    subgraph ENGINE["M1-M2: in-process benchmark engine"]
-        RUN["Headless runner<br/>M2.4"]
+    subgraph ENGINE["M1-M2: in-process benchmark engine (implemented)"]
+        RUN["Headless runner<br/>run_benchmark"]
 
-        subgraph DONE["Implemented components"]
+        subgraph DONE["Components"]
             CFG["Validated config"]
             FIX["Fixture, tokenization<br/>and manifest verification"]
             MODEL["Pinned model loader"]
             PREC["FP32 precision controls"]
+            INP["Input preparation"]
             PAR["CPU/CUDA parity check"]
             TIME["Forward-pass timing"]
             MET["Metrics and stability"]
+            MEM["Memory profiling"]
+            HW["Hardware capture"]
 
             CFG --> MODEL
-            FIX --> PAR
-            FIX --> TIME
+            FIX --> INP
+            INP --> PAR
+            INP --> TIME
+            INP --> MEM
             MODEL --> PAR
             MODEL --> TIME
             PREC --> PAR
@@ -104,27 +111,25 @@ flowchart TB
             TIME --> MET
         end
 
-        MEM["Memory profiling<br/>M2.3"]
-        HW["Hardware capture<br/>M2.3"]
+        RUN --> CFG
+        RUN --> HW
+        RUN --> MEM
     end
 
     UI -.-> SVC
     SVC -.-> DB
     SVC -.-> WORKER
     WORKER -.-> RUN
-    RUN -.-> CFG
-    RUN -.-> MEM
-    RUN -.-> HW
 
     classDef implemented fill:#dcfce7,stroke:#15803d,color:#14532d
     classDef planned fill:#f3f4f6,stroke:#6b7280,color:#374151,stroke-dasharray:5 5
-    class CFG,FIX,MODEL,PREC,PAR,TIME,MET implemented
-    class UI,SVC,DB,WORKER,RUN,MEM,HW planned
+    class CFG,FIX,MODEL,PREC,INP,PAR,TIME,MET,MEM,HW,RUN implemented
+    class UI,SVC,DB,WORKER planned
 ```
 
 Execution is staged deliberately:
 
-- **M1–M2** build and test the engine in-process, with no subprocess, database or UI. Today the implemented components are exercised individually and by tests; the runner that composes them is M2.4.
+- **M1–M2** build and test the engine in-process, with no subprocess, database or UI. All components and the runner that composes them (`run_benchmark`) are implemented; memory figures from a shared pytest process are not official results.
 - **M3** wraps the same engine in one short-lived subprocess per configuration, run sequentially, and adds an application service and SQLite persistence.
 - **M4** adds a local Streamlit dashboard on top of the service.
 
@@ -139,7 +144,7 @@ Full design: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Benchmark methodology
 
-This is a summary. [**docs/BENCHMARK_PROTOCOL.md**](docs/BENCHMARK_PROTOCOL.md) is the authoritative specification. It describes the full approved procedure, including steps that are not implemented yet.
+This is a summary. [**docs/BENCHMARK_PROTOCOL.md**](docs/BENCHMARK_PROTOCOL.md) is the authoritative specification. It describes the full approved procedure. `run_benchmark` implements it in-process; one-subprocess-per-configuration isolation is part of M3.
 
 ### Workload
 
@@ -155,6 +160,7 @@ This is a summary. [**docs/BENCHMARK_PROTOCOL.md**](docs/BENCHMARK_PROTOCOL.md) 
 | Batch sizes | 1, 4, 8, 16, 32 |
 | Warm-up | 10 forward passes (batch positions 0–9) |
 | Measurement | 3 trials × 50 forward passes = 150 samples per configuration; every trial replays positions 10–59 in the same order |
+| Memory pass | A separate, untimed pass of 10 forward passes (positions 10–19) after all timed trials |
 
 ### Timing boundary
 
@@ -202,10 +208,10 @@ Versions are those resolved in [`uv.lock`](uv.lock).
 | Python | 3.12 | Implementation language (official Windows interpreter) | Yes |
 | uv | — | Locked environment management | Yes, for setup |
 | PyTorch | 2.11.0+cu128 | Inference, device management, CUDA synchronization | Yes |
-| CUDA | 12.8 (PyTorch build) | GPU execution backend | Yes, in parity and timing code paths |
+| CUDA | 12.8 (PyTorch build) | GPU execution backend | Yes, in parity, timing and memory code paths |
 | Hugging Face Transformers | 5.22.1 | Pinned model and tokenizer loading | Yes |
 | NumPy | 2.5.4 | Medians and percentiles | Yes |
-| psutil | 7.2.2 | CPU core detection today; memory measurement planned | Partly |
+| psutil | 7.2.2 | CPU core detection and host memory measurement | Yes |
 | pandas | 2.2.3 | Intended for tabular results in the dashboard | No: installed, covered only by a compatibility smoke test |
 | SQLite | Python standard library | Local experiment persistence | No: planned for M3 |
 | Streamlit | 1.66.1 | Local dashboard | No: installed, planned for M4 |
@@ -262,7 +268,7 @@ Once the environment exists, day-to-day commands use it directly. They install n
 .\.venv\Scripts\ruff.exe format --check .
 ```
 
-There is no application entry point yet. The implemented engine components are currently exercised through the test suite.
+There is no CLI or application entry point yet. The engine is a Python API, `inference_lab.benchmark.run_benchmark(config)`, exercised through the test suite. Calling it on a real configuration loads the cached model and, for `cuda:0`, uses the GPU, so treat it like the hardware validation mode below.
 
 ## Testing and validation
 
@@ -295,12 +301,12 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File scripts\validate.ps1 -
 
 **Recorded results**
 
-The verification recorded for Step 9 (2026-12-16, on the development machine) reported `standard` validation at **599 passed, 9 skipped**, with Ruff lint and format checks passing. The 9 skips are the opt-in real-model tests. This is a recorded local run, not a live CI result.
+At the M2.4 closeout (2026-12-18, development machine), `standard` validation reported **958 passed, 14 skipped**, with Ruff lint and format checks passing. The 14 skips are the opt-in real-model and GPU tests. A `hardware` run on the reference machine executed all **six** required GPU tests and passed (14 passed, 0 skipped). That run predates two small review remediations, which were validated offline only. These are recorded local runs, not live CI results.
 
 **GPU acceptance**
 
 > [!NOTE]
-> **Full GPU acceptance is currently unverified.** A skipped GPU test never counts as a pass. Acceptance requires the GPU tests to execute and pass on the reference hardware, and the protocol additionally calls for a test demonstrating that synchronized CUDA timings are not dispatch-only, which has not been written yet. A green `hardware` run alone would not complete it.
+> A skipped GPU test never counts as a pass: `hardware` mode requires the required GPU tests to execute and pass. They include a test that demonstrates synchronized CUDA timing is not dispatch-only (protocol §9), which passed on the reference machine. The project owner accepted the M2 acceptance requirements on that evidence ([details and boundaries](docs/STATUS.md)). The hardware run was not repeated after the final remediations, and the test's thresholds have one passing run on one machine.
 
 ## Repository structure
 
@@ -308,9 +314,13 @@ The verification recorded for Step 9 (2026-12-16, on the development machine) re
 inference_lab/
 ├── src/inference_lab/
 │   ├── config.py               # Validated benchmark configuration
+│   ├── benchmark.py            # Integrated headless benchmark and ExperimentResult
 │   ├── dataset.py              # Deterministic fixture and batch indexing
 │   ├── errors.py               # Error-code taxonomy
+│   ├── hardware.py             # Hardware and environment snapshot
+│   ├── inputs.py               # Device-resident batch preparation
 │   ├── manifest.py             # Fixture manifest verification
+│   ├── memory.py               # Host and CUDA memory profiling
 │   ├── metrics.py              # Latency, throughput and stability metrics
 │   ├── models.py               # Pinned model loading and device placement
 │   ├── parity.py               # CPU/CUDA output parity check
@@ -331,27 +341,28 @@ inference_lab/
 
 ## Roadmap
 
-The measurement engine is under development. M2 is the current milestone.
+The in-process measurement engine (M0–M2) is complete. M3 is next and is not started.
 
 | Milestone | Scope | Status |
 |---|---|---|
 | **M0** | Specifications and environment baseline | ✅ Implemented |
 | **M1** | Configuration, fixture, pinned model loading, parity check | ✅ Implemented |
 | **M2.1** | CPU and synchronized CUDA timing component | ✅ Implemented |
-| **M2.2** | Metrics and stability assessment | ✅ Implemented, with open review findings |
-| **M2.3** | Memory and hardware profiling | ⬜ Planned, not yet authorized |
-| **M2.4** | Integrated headless benchmark orchestration | ⬜ Planned |
-| **M3** | SQLite persistence, subprocess worker, service and comparisons | ⬜ Planned |
+| **M2.2** | Metrics and stability assessment | ✅ Implemented; review findings remediated |
+| **M2.3** | Memory and hardware profiling | ✅ Implemented; review findings remediated |
+| **M2.4** | Integrated headless benchmark orchestration | ✅ Implemented; review findings remediated |
+| **M3** | SQLite persistence, subprocess worker, service and comparisons | ⬜ Planned, not started |
 | **M4** | Local Streamlit dashboard | ⬜ Planned |
 | **M5** | End-to-end validation, real measurements, final portfolio validation | ⬜ Planned |
 
 Outstanding validation work:
 
-- [ ] Resolve the two open M2.2 review findings
-- [ ] Add the synchronized-versus-dispatch CUDA timing test
-- [ ] Execute and pass the GPU tests on the reference hardware for GPU acceptance
-- [ ] Run a headless end-to-end benchmark with full protocol parameters
+- [x] Resolve the two M2.2 review findings
+- [x] Add the synchronized-versus-dispatch CUDA timing test (passed on the reference hardware)
+- [x] Execute and pass the required GPU tests on the reference hardware (before the final remediations; not repeated)
+- [ ] Run a full official-protocol benchmark across configurations (needs the M3 subprocess worker)
 - [ ] Review the stability threshold against real measurements
+- [ ] Plan deserialization consistency checks for stored results (M3): `ExperimentResult.from_dict` does not yet cross-check aggregates, device fields or environment sections against the raw samples and configuration
 
 [docs/STATUS.md](docs/STATUS.md) is authoritative for current progress and [docs/TASKS.md](docs/TASKS.md) for milestone scope and acceptance criteria.
 
@@ -360,8 +371,8 @@ Outstanding validation work:
 - **Batch execution time is not request latency.** The protocol measures controlled forward passes over prepared batches. It excludes queueing, tokenization, transfers and network time, and says nothing directly about production serving latency.
 - **The workload is narrow.** One pretrained model and one fixed synthetic performance fixture. Inputs are padded to 128 tokens, so compute cost depends on shape rather than text content. The fixture is not an accuracy benchmark, and results should not be generalized to other models or workloads.
 - **Not every source of variance is controlled.** GPU clocks, thermal state and CPU affinity are not controlled, and there is no power or energy measurement.
-- **Validation is incomplete.** GPU acceptance and end-to-end validation remain outstanding.
-- **Known open findings.** An independent static review of M2.2 raised two unresolved findings, concerning median rounding near the stability threshold and error handling for oversized integer samples. They are tracked in [docs/STATUS.md](docs/STATUS.md#open-review-findings).
+- **Validation is incomplete.** There has been no full official-protocol run across configurations, and the engine runs in-process (`shared_process`), so memory figures and timings from the test suite are smoke-test readings, not results. Process isolation arrives in M3.
+- **Review coverage.** Independent reviews were run once per work package; several remediations were not independently re-reviewed, and the final M2.4 remediation was not re-run on hardware. Details and unverified items are recorded in [docs/STATUS.md](docs/STATUS.md).
 - **No performance claims are made.** This repository does not currently claim any CPU/GPU speedup, performance ranking or production readiness.
 
 ## Documentation
